@@ -40,8 +40,30 @@ class GroovioSettings(context: Context) {
     fun setDownloadsEnabled(on: Boolean) { prefs.edit().putBoolean("downloads", on).apply(); _downloadsEnabled.value = on }
     fun setWifiOnly(on: Boolean) { prefs.edit().putBoolean("wifi", on).apply(); _wifiOnly.value = on }
     fun setNormalise(on: Boolean) { prefs.edit().putBoolean("normalise", on).apply(); _normalise.value = on }
+    /** Fade the end of a song out and the next one in (not an overlapping crossfade). */
+    private val _fadeSongs = MutableStateFlow(prefs.getBoolean("fade_songs", false))
+    val fadeSongs = _fadeSongs.asStateFlow()
+    fun setFadeSongs(on: Boolean) { prefs.edit().putBoolean("fade_songs", on).apply(); _fadeSongs.value = on }
+
     fun setSkipFailed(on: Boolean) { prefs.edit().putBoolean("skip_failed", on).apply(); _skipFailed.value = on }
     fun setOfflineOnly(on: Boolean) { prefs.edit().putBoolean("offline_only", on).apply(); _offlineOnly.value = on }
+    /** Landscape is visual-only. The audio service is never switched or reconfigured. */
+    private val _landscapeVideoMode = MutableStateFlow(
+        prefs.getString("landscape_video_mode", "off")?.takeIf { it in setOf("off", "wifi", "always") } ?: "off"
+    )
+    val landscapeVideoMode = _landscapeVideoMode.asStateFlow()
+    fun setLandscapeVideoMode(mode: String) {
+        require(mode in setOf("off", "wifi", "always"))
+        prefs.edit().putString("landscape_video_mode", mode).apply()
+        _landscapeVideoMode.value = mode
+    }
+    /** Original poster size on mobile data; optional high-resolution override. Wi-Fi always uses high-res. */
+    private val _highResolutionMobileArtwork = MutableStateFlow(prefs.getBoolean("hires_art_mobile", false))
+    val highResolutionMobileArtwork = _highResolutionMobileArtwork.asStateFlow()
+    fun setHighResolutionMobileArtwork(on: Boolean) {
+        prefs.edit().putBoolean("hires_art_mobile", on).apply()
+        _highResolutionMobileArtwork.value = on
+    }
     private val _prepareNext = MutableStateFlow(prefs.getBoolean("prepare_next", false))
     val prepareNext = _prepareNext.asStateFlow()
     fun setPrepareNext(on: Boolean) { prefs.edit().putBoolean("prepare_next", on).apply(); _prepareNext.value = on }
@@ -68,16 +90,18 @@ class GroovioSettings(context: Context) {
         put("dataSaver", dataSaver.value); put("autoplay", autoplay.value)
         put("downloads", downloadsEnabled.value); put("wifi", wifiOnly.value)
         put("prepareNext", prepareNext.value); put("spokenSpeed", spokenSpeed.value)
-        put("normalise", normalise.value); put("skipFailed", skipFailed.value)
-        put("offlineOnly", offlineOnly.value)
+        put("normalise", normalise.value); put("skipFailed", skipFailed.value); put("fadeSongs", fadeSongs.value)
+        put("offlineOnly", offlineOnly.value); put("landscapeVideoMode", landscapeVideoMode.value); put("highResolutionMobileArtwork", highResolutionMobileArtwork.value)
         put("equalizerEnabled", equalizerEnabled.value); put("equalizerBands", org.json.JSONArray(equalizerBands.value))
     }
     fun restore(json: org.json.JSONObject) {
         setDataSaver(json.optBoolean("dataSaver", false)); setAutoplay(json.optBoolean("autoplay", true))
         setDownloadsEnabled(json.optBoolean("downloads", true)); setWifiOnly(json.optBoolean("wifi", true))
         setPrepareNext(json.optBoolean("prepareNext", false)); setSpokenSpeed(json.optDouble("spokenSpeed", 1.0).toFloat())
-        setNormalise(json.optBoolean("normalise", false)); setSkipFailed(json.optBoolean("skipFailed", false))
+        setNormalise(json.optBoolean("normalise", false)); setSkipFailed(json.optBoolean("skipFailed", false)); setFadeSongs(json.optBoolean("fadeSongs", false))
         setOfflineOnly(json.optBoolean("offlineOnly", false))
+        setLandscapeVideoMode(json.optString("landscapeVideoMode", "off").takeIf { it in setOf("off", "wifi", "always") } ?: "off")
+        setHighResolutionMobileArtwork(json.optBoolean("highResolutionMobileArtwork", false))
         setEqualizerEnabled(json.optBoolean("equalizerEnabled", false))
         json.optJSONArray("equalizerBands")?.let { a -> setEqualizerBands((0..4).map { a.optInt(it, 0) }) }
     }

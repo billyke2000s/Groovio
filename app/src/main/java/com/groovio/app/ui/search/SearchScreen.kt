@@ -50,7 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
+import com.groovio.app.ui.player.GroovioArtwork
 import com.groovio.app.data.TrackEntity
 import com.groovio.app.data.TrackMapping
 import com.groovio.app.online.OnlineAlbum
@@ -68,8 +68,10 @@ fun SearchScreen(
     vm: SearchViewModel,
     currentMediaId: String?,
     onPlay: (List<OnlineTrack>, Int) -> Unit,
+    onPlayStored: (List<TrackEntity>, Int) -> Unit = { _, _ -> },
     spotifyImport: SpotifyImportProgress?,
     onPlaySpotify: (SpotifyCollection) -> Unit,
+    onPlaySpotifyFrom: (SpotifyCollection, Int) -> Unit = { c, _ -> onPlaySpotify(c) },
     onOpenAlbum: (OnlineAlbum) -> Unit,
     onMore: (TrackEntity) -> Unit,
     onDownload: ((List<OnlineTrack>, Int) -> Unit)? = null,
@@ -148,14 +150,14 @@ fun SearchScreen(
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = vm::retry) { Text("Try again") }
             }
-            state.spotify != null -> SpotifyResult(state.spotify!!, spotifyImport, onPlaySpotify, if (downloadsEnabled) onDownloadSpotify else null)
+            state.spotify != null -> SpotifyResult(state.spotify!!, spotifyImport, onPlaySpotify, if (downloadsEnabled) onDownloadSpotify else null, onPlaySpotifyFrom)
             state.query.isEmpty() && input.isBlank() && (!online || offlineOnly) -> Centered {
                 Text("Search downloaded songs, or open Your music from Home or Your Library.")
             }
             state.query.isEmpty() && input.isBlank() -> BrowseAll { vm.onQueryChange(it) }
             // Typing, waiting for the first results: show nothing rather than "no songs".
             state.query.isEmpty() -> Box(Modifier.fillMaxSize())
-            state.results.isEmpty() && state.albums.isEmpty() && state.playlists.isEmpty() -> Centered {
+            state.results.isEmpty() && state.albums.isEmpty() && state.playlists.isEmpty() && state.phone.isEmpty() -> Centered {
                 Text(if (!online || offlineOnly) "No saved songs found for “${state.query}”." else "No songs found for “${state.query}”.", color = GroovioColors.TextMuted)
             }
             else -> LazyColumn(Modifier.fillMaxSize()) {
@@ -177,6 +179,19 @@ fun SearchScreen(
                         }
                         Text("Songs", fontSize = 18.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
+                    }
+                }
+                if (state.phone.isNotEmpty()) {
+                    item { Text("On this phone", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp)) }
+                    itemsIndexed(state.phone, key = { _, t -> "phone:" + t.mediaId }) { index, track ->
+                        com.groovio.app.ui.library.StoredTrackRow(
+                            track = track, playing = currentMediaId == track.mediaId,
+                            onClick = { keyboard?.hide(); onPlayStored(state.phone, index) },
+                            onLongClick = { keyboard?.hide(); onMore(track) },
+                        )
+                    }
+                    if (state.results.isNotEmpty()) item {
+                        Text("Downloads", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
                     }
                 }
                 itemsIndexed(state.results, key = { _, t -> t.id }) { index, track ->
@@ -233,7 +248,7 @@ private fun TrackRow(track: OnlineTrack, playing: Boolean, onClick: () -> Unit, 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        AsyncImage(
+        GroovioArtwork(
             model = track.thumbnailUrl,
             contentDescription = null,
             contentScale = ContentScale.Crop,
@@ -267,6 +282,7 @@ private fun SpotifyResult(
     progress: SpotifyImportProgress?,
     onPlay: (SpotifyCollection) -> Unit,
     onDownload: ((SpotifyCollection) -> Unit)?,
+    onPlayFrom: (SpotifyCollection, Int) -> Unit,
 ) {
     val kind = when (collection.type) {
         "album" -> "Album"
@@ -286,7 +302,7 @@ private fun SpotifyResult(
             ) {
                 Text("From Spotify · $kind", color = GroovioColors.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(collection.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                collection.artworkUrl?.let { art -> AsyncImage(model = art, contentDescription = null, modifier = Modifier.size(140.dp), contentScale = ContentScale.Crop) }
+                collection.artworkUrl?.let { art -> GroovioArtwork(model = art, contentDescription = null, modifier = Modifier.size(140.dp), contentScale = ContentScale.Crop) }
                 Text("Matched to YouTube audio. Offline saving continues in Downloads; unmatched songs aren't saved.", color = GroovioColors.TextMuted, fontSize = 12.sp)
                 Text("${collection.tracks.size} songs", color = GroovioColors.TextMuted, fontSize = 14.sp)
                 Spacer(Modifier.height(14.dp))
@@ -317,7 +333,10 @@ private fun SpotifyResult(
         }
         items(collection.tracks.size) { i ->
             val t = collection.tracks[i]
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
+            // Tapping a song plays the collection from it (songs are matched to YouTube as they load).
+            Column(Modifier.fillMaxWidth()
+                .groovioClickable(onClickLabel = "Play ${t.title}") { onPlayFrom(collection, i) }
+                .padding(horizontal = 20.dp, vertical = 10.dp)) {
                 Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = listOfNotNull(t.artist, t.durationMs?.let(PlaybackText::time)).joinToString(" · ")
                 if (sub.isNotEmpty()) {

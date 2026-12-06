@@ -37,6 +37,24 @@ class LibraryRepositoryTest {
 
     @After fun tearDown() = db.close()
 
+    @Test fun `smart playlists come from plays and likes`() = runBlocking {
+        val day = 24L * 60 * 60 * 1000
+        now = 100 * day
+        val a = track("a"); val b = track("b"); val c = track("c")
+        repeat(3) { repo.recordPlay(a) }
+        repeat(2) { repo.recordPlay(b) }
+        repo.recordPlay(c)
+        assertEquals(listOf("yt:a", "yt:b"), repo.onRepeat().first().map { it.mediaId })
+
+        repo.setFavourite(a, true)
+        val old = track("old"); repo.setFavourite(old, true)
+        now += 40 * day
+        repo.recordPlay(track("new")) // keep history non-empty
+        assertEquals(setOf("yt:a", "yt:old"), repo.forgottenFavourites().first().map { it.mediaId }.toSet())
+        repo.recordPlay(a)
+        assertEquals(listOf("yt:old"), repo.forgottenFavourites().first().map { it.mediaId })
+    }
+
     @Test fun `liking and unliking a song`() = runBlocking {
         val a = track("a")
         assertFalse(repo.isFavourite(a.mediaId).first())

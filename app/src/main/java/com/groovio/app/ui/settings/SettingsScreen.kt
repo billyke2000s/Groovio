@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -82,6 +83,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenDownloads: () -> Unit = {},
     onSleepTimer: (Int?) -> Unit = {},
+    onSignInYouTube: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -97,9 +99,14 @@ fun SettingsScreen(
     val prepareNext by settings.prepareNext.collectAsStateWithLifecycle()
     val normalise by settings.normalise.collectAsStateWithLifecycle()
     val skipFailed by settings.skipFailed.collectAsStateWithLifecycle()
+    val fadeSongs by settings.fadeSongs.collectAsStateWithLifecycle()
     val wifiOnly by settings.wifiOnly.collectAsStateWithLifecycle()
     val offlineOnly by settings.offlineOnly.collectAsStateWithLifecycle()
+    val landscapeVideoMode by settings.landscapeVideoMode.collectAsStateWithLifecycle()
+    val highResolutionMobileArtwork by settings.highResolutionMobileArtwork.collectAsStateWithLifecycle()
     val downloads by app.downloads.tracks.collectAsStateWithLifecycle()
+    val youtubeSignedIn by app.youtubeAccount.signedIn.collectAsStateWithLifecycle()
+    var confirmSignOut by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var confirmClearHistory by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
@@ -183,10 +190,28 @@ fun SettingsScreen(
             item { Toggle("Prepare next song", "Resolve the next stream early; off in Data saver. Gapless depends on the source and device.", prepareNext, settings::setPrepareNext) }
             item { Toggle("Volume normalisation", "Gentle loudness reduction; quiet recordings aren't boosted. Requires supported Android 9+ audio effects.", normalise, settings::setNormalise) }
             effectStatus?.let { item { Text(it, modifier = Modifier.padding(20.dp)) } }
+            item { Toggle("Fade between songs", "Fades each song out and the next one in over 3 seconds. Not an overlapping crossfade.", fadeSongs, settings::setFadeSongs) }
             item { Toggle("Skip unavailable tracks", "Skip at most three unavailable songs; network errors remain visible", skipFailed, settings::setSkipFailed) }
 
             item { Action("Sleep timer", "Stop playback after a while or at the end of a song") { showSleep = true } }
 
+            item { Section("Artwork quality") }
+            item { Toggle(
+                "High-resolution artwork on mobile data",
+                "Wi-Fi always requests sharper available covers. Enable this to use more data for covers on mobile.",
+                highResolutionMobileArtwork,
+                settings::setHighResolutionMobileArtwork,
+            ) }
+            item { Section("Landscape music videos") }
+            item { Choice("Off (default)", "Rotation shows album artwork, never starts video", landscapeVideoMode == "off") {
+                settings.setLandscapeVideoMode("off")
+            } }
+            item { Choice("Wi-Fi only", "Play a matching muted music video in landscape on Wi-Fi or Ethernet", landscapeVideoMode == "wifi") {
+                settings.setLandscapeVideoMode("wifi")
+            } }
+            item { Choice("Always", "Also allow landscape videos on mobile data; uses more data", landscapeVideoMode == "always") {
+                settings.setLandscapeVideoMode("always")
+            } }
             item { Section("Downloads & offline") }
             item { Toggle("Enable downloads", "Save songs and playlists for offline listening", downloadsEnabled) {
                 settings.setDownloadsEnabled(it)
@@ -215,6 +240,14 @@ fun SettingsScreen(
                 }
             }
             item {
+                Action("Clear audio cache", "Recently streamed songs kept so replays use less data (up to ${com.groovio.app.playback.AudioCache.MAX_BYTES / (1024 * 1024)} MB). Downloads are separate.") {
+                    scope.launch {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.groovio.app.playback.AudioCache.clear(context) }
+                        note = "Audio cache cleared"
+                    }
+                }
+            }
+            item {
                 Action("Clear image cache", "Frees space used by album artwork") {
                     context.imageLoader.memoryCache?.clear()
                     context.imageLoader.diskCache?.clear()
@@ -223,11 +256,29 @@ fun SettingsScreen(
             }
             note?.let { item { Text(it, color = GroovioColors.Accent, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp)) } }
 
+            item { Section("YouTube account (optional)") }
+            item {
+                if (youtubeSignedIn) Action("Signed in to YouTube", "Used only when YouTube refuses a song without it. Tap to sign out.") { confirmSignOut = true }
+                else Action("Sign in to YouTube", "Can get past bot checks and age limits. THROWAWAY ACCOUNT ONLY: it may be banned.", onSignInYouTube)
+            }
             item { Section("Updates") }
             item { Toggle("Experimental updates", "Opt in to test builds. These may contain unfinished changes.", experimentalUpdates) {
                 settings.setExperimentalUpdates(it); onCheckUpdates()
             } }
             item { Section("About") }
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.foundation.Image(
+                        androidx.compose.ui.res.painterResource(com.groovio.app.R.drawable.groovio_mark),
+                        contentDescription = null, modifier = Modifier.size(48.dp),
+                    )
+                    Column(Modifier.padding(start = 14.dp)) {
+                        Text("Groovio", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text("Free music, your way", color = GroovioColors.TextMuted, fontSize = 13.sp)
+                    }
+                }
+            }
             item { Action("Groovio $versionName", updateMessage ?: "Check for updates", onCheckUpdates) }
             item {
                 Action("Source code", "GPL-3.0 · github.com/billyke2000s/Groovio") {
@@ -253,6 +304,15 @@ fun SettingsScreen(
                 TextButton(onClick = { onSleepTimer(minutes); showSleep = false; note = "Sleep timer: $label" }) { Text(label) }
             }
         } }, confirmButton = {})
+    if (confirmSignOut) AlertDialog(onDismissRequest = { confirmSignOut = false },
+        title = { Text("Sign out of YouTube?") },
+        text = { Text("The saved sign-in cookies are deleted from this phone. Songs play signed out again.") },
+        confirmButton = { TextButton(onClick = {
+            confirmSignOut = false
+            app.youtubeAccount.signOut(); clearWebSession(); app.youtube.clearCache()
+            note = "Signed out of YouTube"
+        }) { Text("Sign out") } },
+        dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } })
     if (confirmDeleteDownloads) AlertDialog(onDismissRequest = { confirmDeleteDownloads = false },
         title = { Text("Remove all downloaded songs?") }, text = { Text("You can download them again when connected.") },
         confirmButton = { TextButton(onClick = {

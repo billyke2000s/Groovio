@@ -44,8 +44,10 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SpeakerGroup
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -70,6 +72,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -110,11 +114,23 @@ fun PlayerScreen(
     sleepTimer: SleepTimer? = null,
     onSetSleepTimer: (Int?) -> Unit = {},
     onSetSpeed: (Float) -> Unit = {},
+    /** Opens the full song menu (download, play next, queue, share…) for the current song. */
+    onMore: (() -> Unit)? = null,
 ) {
+    var showingLyrics by rememberSaveable { mutableStateOf(false) }
     var choosingSpeed by rememberSaveable { mutableStateOf(false) }
     var choosingSleep by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     var addingToPlaylist by rememberSaveable { mutableStateOf(false) }
+    // Only the visual surface changes on rotation. Music stays in GroovioPlaybackService.
+    if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+        LandscapePlayer(
+            state = state, positionMs = positionMs, onCollapse = onCollapse,
+            onTogglePlay = onTogglePlay, onSeek = onSeek, onNext = onNext,
+            onPrevious = onPrevious, onSwipePrevious = onSwipePrevious,
+        )
+        return
+    }
     val artwork = rememberArtwork(state.artworkData, targetPx = 1024)
     val tint = rememberArtworkTint(artwork, state.artworkUri)
 
@@ -188,6 +204,9 @@ fun PlayerScreen(
                     if (sleepTimer != null) "Sleep timer on" else "Sleep timer",
                     tint = if (sleepTimer != null) GroovioColors.Accent else GroovioColors.Text,
                 )
+            }
+            onMore?.let { more ->
+                IconButton(onClick = more) { Icon(Icons.Default.MoreVert, "More options for this song") }
             }
         }
 
@@ -317,6 +336,9 @@ fun PlayerScreen(
             IconButton(onClick = { openOutputSwitcher(context) }) {
                 Icon(Icons.Default.SpeakerGroup, "Choose audio output")
             }
+            IconButton(onClick = { showingLyrics = true }, enabled = state.hasItem) {
+                Icon(Icons.Default.Subtitles, "Lyrics")
+            }
             IconButton(onClick = { addingToPlaylist = true }, enabled = state.hasItem) {
                 Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist")
             }
@@ -324,6 +346,16 @@ fun PlayerScreen(
                 Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue")
             }
         }
+    }
+
+    if (showingLyrics && state.hasItem) {
+        LyricsOverlay(
+            state = state,
+            positionMs = positionMs,
+            tint = tint,
+            onSeek = onSeek,
+            onDismiss = { showingLyrics = false },
+        )
     }
 
     if (choosingSpeed) androidx.compose.material3.AlertDialog(

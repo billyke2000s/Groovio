@@ -26,14 +26,28 @@ class GroovioApplication : Application() {
     val effectStatus = MutableStateFlow<String?>(null)
     val playbackNotice = MutableStateFlow<String?>(null)
 
+    /** Enforced by the playback service so it works with the app closed. */
+    val sleepTimer = com.groovio.app.playback.SleepTimerController()
+
+    /** A followed show/book to open directly when its spoken feed is shown (Library shortcut). */
+    val spokenOpenRequest = MutableStateFlow<String?>(null)
+
     val spoken by lazy { com.groovio.app.spoken.SpokenStore(this) }
 
     val settings: GroovioSettings by lazy { GroovioSettings(this) }
-    val youtube: YouTubeMusic by lazy { YouTubeMusic(dataSaver = { settings.dataSaver.value }, onlineAllowed = { !settings.offlineOnly.value }) }
+    /** Optional YouTube sign-in (cookies stay on this phone, excluded from backups). */
+    val youtubeAccount by lazy { com.groovio.app.online.YouTubeAccount.create(this) }
+    val youtube: YouTubeMusic by lazy {
+        YouTubeMusic(
+            dataSaver = { settings.dataSaver.value },
+            onlineAllowed = { !settings.offlineOnly.value },
+            auth = { origin -> youtubeAccount.authHeaders(origin) },
+        )
+    }
 
     /** The player's audio session, for the system equalizer (set by the playback service). */
     @Volatile var audioSessionId: Int = 0
-    val spotify: SpotifyImporter by lazy { SpotifyImporter(matches = getSharedPreferences("spotify_matches", MODE_PRIVATE)) }
+    val spotify: SpotifyImporter by lazy { SpotifyImporter() }
 
     /** Text shared to Groovio (e.g. a Spotify link), waiting for the UI to pick it up. */
     val sharedText = MutableStateFlow<String?>(null)

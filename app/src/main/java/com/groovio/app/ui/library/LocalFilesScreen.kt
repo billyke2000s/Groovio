@@ -126,7 +126,7 @@ fun LocalFilesScreen(
     val active = jobs.filter { "audio-download" in it.tags && !it.state.isFinished }
     val failed = jobs.filter { job ->
         job.state == WorkInfo.State.FAILED && "audio-download" in job.tags &&
-            !downloadJobAlreadySaved(job.tags, downloads.map { it.mediaId }.toSet(), downloads.map { it.title })
+            !downloadJobAlreadySaved(job.tags, downloads.map { it.mediaId }.toSet(), downloads.map { it.title }, downloads.map { it.artist })
     }
     val mb = app.downloads.bytes() / (1024 * 1024)
     val unmatchedCollections = jobs.filter {
@@ -289,8 +289,23 @@ fun LocalFilesScreen(
 }
 
 /** Ignore historic export failures once the verified private audio exists. */
-internal fun downloadJobAlreadySaved(tags: Set<String>, ids: Set<String>, titles: List<String>): Boolean {
-    if (tags.any { it.startsWith("yt:") && it in ids }) return true
+/**
+ * Whether a failed download job is already covered by saved audio. A job that names its
+ * video id is decided by that id alone; a different song with the same title doesn't count.
+ * Spotify-match jobs (no id yet) need the same title AND, when tagged, a matching artist.
+ */
+internal fun downloadJobAlreadySaved(
+    tags: Set<String>,
+    ids: Set<String>,
+    titles: List<String>,
+    artists: List<String?> = emptyList(),
+): Boolean {
+    val idTag = tags.firstOrNull { it.startsWith("yt:") }
+    if (idTag != null) return idTag in ids
     val title = tags.firstOrNull { it.startsWith("title:") }?.removePrefix("title:") ?: return false
-    return titles.any { it.equals(title, ignoreCase = true) }
+    val artist = tags.firstOrNull { it.startsWith("artist:") }?.removePrefix("artist:")
+    return titles.indices.any { i ->
+        titles[i].equals(title, ignoreCase = true) &&
+            (artist == null || com.groovio.app.online.YouTubeMusic.sameArtist(artist, artists.getOrNull(i)))
+    }
 }

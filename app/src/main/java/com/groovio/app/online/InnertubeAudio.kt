@@ -27,6 +27,8 @@ class InnertubeAudio(
         .readTimeout(20, TimeUnit.SECONDS)
         .build(),
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Signed-in request headers (optional YouTube sign-in), or null when signed out. */
+    private val auth: (origin: String) -> Map<String, String>? = { null },
 ) {
     /** One YouTube app identity, as configured in youtube-source. */
     data class ClientSpec(
@@ -39,27 +41,57 @@ class InnertubeAudio(
         val scrambled: Boolean,
         /** Non-OAuth clients pretend to be an embedded player (youtube-source behaviour). */
         val embedded: Boolean,
+        /** YouTube accepts account cookies from this client (yt-dlp's SUPPORTS_COOKIES). */
+        val supportsCookies: Boolean = false,
+        /** InnerTube numeric client id, sent with signed-in requests. */
+        val clientId: Int? = null,
     )
-
-    class BlockedException(message: String) : IOException(message)
 
     private var visitorData: String? = null
     private var visitorFetchedAt = 0L
 
-    /** The best audio from the first client YouTube serves, or throws with the last reason. */
+    /** True when the optional YouTube sign-in is active. */
+    val canSignIn: Boolean get() = auth(ORIGIN) != null
+
+    /**
+     * The best audio from the first client YouTube serves. Signed-out clients are tried
+     * first; the signed-in account is used only when YouTube refused them for a reason a
+     * sign-in can fix (bot check, age restriction, sign-in required, members-only). This
+     * keeps the account's request count, and so its ban risk, as low as possible.
+     * On failure, throws the last error with every other client's error suppressed on it.
+     */
     fun resolve(videoId: String, dataSaver: Boolean = false): ResolvedAudio {
-        var lastError: Exception? = null
+        val errors = ArrayList<Exception>()
         for (client in CLIENTS) {
             try {
                 return resolveWith(client, videoId, dataSaver)
             } catch (e: Exception) {
-                lastError = e
+                errors += e
             }
         }
-        throw lastError ?: IOException("No YouTube client could load $videoId")
+        if (canSignIn && errors.any { signInMayHelp(it) }) {
+            try {
+                return resolveWith(TV, videoId, dataSaver, signedIn = true)
+            } catch (e: Exception) {
+                errors += e
+            }
+        }
+        val last = errors.lastOrNull() ?: IOException("No YouTube client could load $videoId")
+        errors.dropLast(1).forEach { if (it !== last) last.addSuppressed(it) }
+        throw last
     }
 
-    fun resolveWith(client: ClientSpec, videoId: String, dataSaver: Boolean = false): ResolvedAudio {
+    fun resolveWith(
+        client: ClientSpec,
+        videoId: String,
+        dataSaver: Boolean = false,
+        muxedOnly: Boolean = false,
+        signedIn: Boolean = false,
+    ): ResolvedAudio {
+        val authHeaders = if (signedIn) {
+            require(client.supportsCookies) { "${client.name} does not accept account cookies" }
+            auth(ORIGIN) ?: throw IllegalStateException("Not signed in to YouTube")
+        } else null
         val body = JsonObject()
         val context = JsonObject()
         val clientObj = JsonObject()
@@ -84,38 +116,65 @@ class InnertubeAudio(
         }
 
         val request = Request.Builder()
-            .url(PLAYER_URL)
+            .url(if (authHeaders != null) SIGNED_IN_PLAYER_URL else PLAYER_URL)
             .header("User-Agent", client.userAgent)
-            .apply { visitorData()?.let { header("X-Goog-Visitor-Id", it) } }
+            .apply {
+                if (authHeaders != null) {
+                    // Cookie sessions carry their own visitor identity.
+                    authHeaders.forEach { (k, v) -> header(k, v) }
+                    client.clientId?.let { header("X-YouTube-Client-Name", it.toString()) }
+                    header("X-YouTube-Client-Version", client.version)
+                } else {
+                    visitorData()?.let { header("X-Goog-Visitor-Id", it) }
+                }
+            }
             .post(JsonWriter.string(body).toRequestBody(JSON))
             .build()
         val json = http.newCall(request).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("${client.name}: HTTP ${r.code}")
+            if (!r.isSuccessful) throw YouTubeHttpException(client.name, r.code, signedIn)
             JsonParser.`object`().from(r.body?.string().orEmpty())
         }
 
         val status = json.getObject("playabilityStatus")
-        if (status.getString("status") != "OK") {
-            val reason = status.getString("reason") ?: status.getString("status") ?: "unplayable"
-            if (status.getString("status") == "LOGIN_REQUIRED") throw BlockedException("${client.name}: $reason")
-            throw IOException("${client.name}: $reason")
+        val statusCode = status.getString("status")
+        if (statusCode != "OK") {
+            val reason = status.getString("reason")
+                ?: status.getObject("errorScreen").getObject("playerErrorMessageRenderer")
+                    .getObject("reason").getString("simpleText")
+            throw YouTubePlayabilityException(
+                client = client.name,
+                status = statusCode ?: "UNPLAYABLE",
+                reason = reason,
+                problem = YouTubeErrors.classify(statusCode, reason),
+                signedIn = signedIn,
+            )
         }
 
-        val formats = json.getObject("streamingData").getArray("adaptiveFormats")
+        val formats = json.getObject("streamingData").getArray(
+            if (muxedOnly) "formats" else "adaptiveFormats"
+        )
         val candidates = (0 until formats.size).map { formats.getObject(it) }
-            .filter { it.getString("mimeType")?.startsWith("audio/") == true }
+            .filter { f ->
+                if (muxedOnly) containsMuxedAudio(f.getString("mimeType"))
+                else f.getString("mimeType")?.startsWith("audio/") == true
+            }
             .mapNotNull { f ->
                 val url = playableUrl(videoId, f, client.scrambled) ?: return@mapNotNull null
                 val bitrate = f.getInt("averageBitrate").takeIf { it > 0 } ?: f.getInt("bitrate")
                 AudioCandidate(
                     url = url,
-                    codec = codecOf(f.getString("mimeType")),
+                    codec = if (muxedOnly) null else codecOf(f.getString("mimeType")),
                     bitrate = bitrate,
                     progressive = true,
-                    originalTrack = f.getObject("audioTrack").let { t -> t.isEmpty() || t.getBoolean("audioIsDefault") },
+                    originalTrack = muxedOnly || f.getObject("audioTrack").let { t ->
+                        t.isEmpty() || t.getBoolean("audioIsDefault")
+                    },
                 )
             }
-        val chosen = StreamSelector.choose(candidates, dataSaver) ?: throw IOException("${client.name}: no audio formats")
+        // In a rare muxed-only fallback, choose the smallest file: video is not decoded.
+        val chosen = (if (muxedOnly) candidates.filter { it.url.isNotBlank() }.minByOrNull { it.bitrate }
+            else StreamSelector.choose(candidates, dataSaver))
+            ?: throw IOException("${client.name}: no ${if (muxedOnly) "muxed" else "audio"} formats")
         return ResolvedAudio(chosen.url, chosen.codec, chosen.bitrate, mapOf("User-Agent" to client.userAgent), clock())
     }
 
@@ -162,6 +221,16 @@ class InnertubeAudio(
 
     companion object {
         private const val PLAYER_URL = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false"
+        /** Account cookies are scoped to youtube.com, so signed-in requests go there. */
+        private const val SIGNED_IN_PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+        private const val ORIGIN = YouTubeAccount.ORIGIN
+
+        /** Problems a signed-in request might get past. */
+        fun signInMayHelp(error: Throwable): Boolean =
+            (error as? YouTubePlayabilityException)?.problem in setOf(
+                YouTubeProblem.BOT_CHECK, YouTubeProblem.AGE_RESTRICTED,
+                YouTubeProblem.SIGN_IN_REQUIRED, YouTubeProblem.MEMBERS_ONLY,
+            )
         private const val ANDROID_VERSION = "19.44.38"
         private val JSON = "application/json".toMediaType()
 
@@ -174,6 +243,8 @@ class InnertubeAudio(
             params = "2AMB",
             scrambled = true,
             embedded = false,
+            supportsCookies = true,
+            clientId = 7,
         )
 
         /** Oculus/Android VR app: plain URLs, no descrambling. */
@@ -187,7 +258,27 @@ class InnertubeAudio(
         )
 
         /** Tried in this order (the bot's order, among clients that can play). */
+        /** The native Android client is a last resort for long recordings only. */
+        val ANDROID = ClientSpec(
+            name = "ANDROID",
+            version = "21.26.364",
+            userAgent = "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
+            extraClientFields = mapOf(
+                "androidSdkVersion" to 30, "osName" to "Android", "osVersion" to "11",
+            ),
+            scrambled = false,
+            embedded = false,
+        )
+
+        /** Existing music order is unchanged. */
         val CLIENTS = listOf(TV, ANDROID_VR)
+
+        /** A video/mp4 file must actually include an audio codec, not video alone. */
+        fun containsMuxedAudio(mimeType: String?): Boolean {
+            if (mimeType?.startsWith("video/") != true) return false
+            val codecs = mimeType.substringAfter("codecs=", "").trim().trim('"')
+            return codecs.split(',').any { it.trim().startsWith("mp4a.") || it.trim() == "opus" || it.trim() == "vorbis" }
+        }
 
         /** 'audio/webm; codecs="opus"' -> "opus". */
         fun codecOf(mimeType: String?): String? =
