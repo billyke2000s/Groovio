@@ -68,6 +68,7 @@ fun SearchScreen(
     vm: SearchViewModel,
     currentMediaId: String?,
     onPlay: (List<OnlineTrack>, Int) -> Unit,
+    onPlayStored: (List<TrackEntity>, Int) -> Unit = { _, _ -> },
     spotifyImport: SpotifyImportProgress?,
     onPlaySpotify: (SpotifyCollection) -> Unit,
     onPlaySpotifyFrom: (SpotifyCollection, Int) -> Unit = { c, _ -> onPlaySpotify(c) },
@@ -156,7 +157,7 @@ fun SearchScreen(
             state.query.isEmpty() && input.isBlank() -> BrowseAll { vm.onQueryChange(it) }
             // Typing, waiting for the first results: show nothing rather than "no songs".
             state.query.isEmpty() -> Box(Modifier.fillMaxSize())
-            state.results.isEmpty() && state.albums.isEmpty() && state.playlists.isEmpty() -> Centered {
+            state.results.isEmpty() && state.albums.isEmpty() && state.playlists.isEmpty() && state.phone.isEmpty() -> Centered {
                 Text(if (!online || offlineOnly) "No saved songs found for “${state.query}”." else "No songs found for “${state.query}”.", color = GroovioColors.TextMuted)
             }
             else -> LazyColumn(Modifier.fillMaxSize()) {
@@ -178,6 +179,19 @@ fun SearchScreen(
                         }
                         Text("Songs", fontSize = 18.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
+                    }
+                }
+                if (state.phone.isNotEmpty()) {
+                    item { Text("On this phone", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp)) }
+                    itemsIndexed(state.phone, key = { _, t -> "phone:" + t.mediaId }) { index, track ->
+                        com.groovio.app.ui.library.StoredTrackRow(
+                            track = track, playing = currentMediaId == track.mediaId,
+                            onClick = { keyboard?.hide(); onPlayStored(state.phone, index) },
+                            onLongClick = { keyboard?.hide(); onMore(track) },
+                        )
+                    }
+                    if (state.results.isNotEmpty()) item {
+                        Text("Downloads", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
                     }
                 }
                 itemsIndexed(state.results, key = { _, t -> t.id }) { index, track ->

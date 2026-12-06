@@ -33,6 +33,15 @@ fun SpokenScreen(kind: String, onPlay: (List<OnlineTrack>, Int) -> Unit, onDownl
     var results by remember(kind) { mutableStateOf<List<OnlineTrack>>(emptyList()) }
     var collections by remember(kind) { mutableStateOf<List<OnlineAlbum>>(emptyList()) }
     var opened by remember(kind) { mutableStateOf<SpokenCollection?>(null) }
+    // Opened from Library: show that exact show/book, not just the category.
+    val openRequest by app.spokenOpenRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(openRequest, followed, kind) {
+        val url = openRequest ?: return@LaunchedEffect
+        followed.firstOrNull { it.album.url == url && it.kind == kind }?.let {
+            opened = it
+            app.spokenOpenRequest.value = null
+        }
+    }
     var loading by remember(kind) { mutableStateOf(false) }
     var message by remember(kind) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()

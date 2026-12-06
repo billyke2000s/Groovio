@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,7 +62,8 @@ fun SongMenu(
     onOpenDownloads: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as com.groovio.app.GroovioApplication
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val app = context.applicationContext as com.groovio.app.GroovioApplication
     val downloadsEnabled by app.settings.downloadsEnabled.collectAsStateWithLifecycle()
     val online by app.connectivity.online.collectAsStateWithLifecycle()
     val offlineOnly by app.settings.offlineOnly.collectAsStateWithLifecycle()
@@ -131,6 +133,13 @@ fun SongMenu(
             MenuItem(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist") { pickingPlaylist = true }
             MenuItem(Icons.AutoMirrored.Filled.PlaylistPlay, "Play next") { vm.playNext(track); onDismiss() }
             MenuItem(Icons.AutoMirrored.Filled.QueueMusic, "Add to queue") { vm.addToQueue(track); onDismiss() }
+            SongShare.intent(track)?.let { share ->
+                MenuItem(Icons.Default.Share, "Share") {
+                    onDismiss()
+                    runCatching { context.startActivity(android.content.Intent.createChooser(share, "Share song")
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+            }
             track.artist?.let { artist ->
                 MenuItem(Icons.Default.Person, "Go to artist") { onDismiss(); onOpenArtist(artist.substringBefore(',').trim()) }
             }
@@ -147,5 +156,25 @@ internal fun MenuItem(icon: ImageVector, label: String, tint: androidx.compose.u
     ) {
         Icon(icon, contentDescription = null, tint = tint)
         Text(label, fontSize = 16.sp)
+    }
+}
+
+/** What "Share" sends: a YouTube Music link for streamed songs, the file for phone audio. */
+object SongShare {
+    fun text(track: TrackEntity): String? {
+        val id = track.mediaId.removePrefix("yt:").takeIf { track.mediaId.startsWith("yt:") } ?: return null
+        val name = listOfNotNull(track.title, track.artist).joinToString(" – ")
+        return "$name\nhttps://music.youtube.com/watch?v=$id"
+    }
+
+    fun intent(track: TrackEntity): android.content.Intent? {
+        text(track)?.let { body ->
+            return android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(android.content.Intent.EXTRA_TEXT, body)
+        }
+        if (!track.mediaId.startsWith("content://")) return null
+        return android.content.Intent(android.content.Intent.ACTION_SEND).setType("audio/*")
+            .putExtra(android.content.Intent.EXTRA_STREAM, android.net.Uri.parse(track.mediaId))
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 }

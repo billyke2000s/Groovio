@@ -119,12 +119,7 @@ internal class LandscapeVideoResolver(private val youtube: YouTubeMusic) {
             ?: candidates.filter { height(it.resolution) > 0 }.minByOrNull { height(it.resolution) }
             ?: return null
         val url = chosen.content
-        val agent = when {
-            YoutubeParsingHelper.isVisionOsStreamingUrl(url) -> YoutubeParsingHelper.getVisionOsUserAgent(null)
-            YoutubeParsingHelper.isAndroidStreamingUrl(url) -> YoutubeParsingHelper.getAndroidUserAgent(null)
-            YoutubeParsingHelper.isIosStreamingUrl(url) -> YoutubeParsingHelper.getIosUserAgent(null)
-            else -> null
-        }
+        val agent = com.groovio.app.online.StreamUserAgents.forNewPipeUrl(url)
         return LandscapeVideoSource(url, agent?.let { mapOf("User-Agent" to it) } ?: emptyMap())
     }
 }

@@ -51,3 +51,14 @@ The owner asked for real, optional YouTube sign-in, shown behind a large warning
 - Signed-out clients are always tried first. The account is used only for the TV client (which accepts cookies) and only when YouTube refused for a reason a sign-in can fix (bot check, age restriction, sign-in required, members-only), to keep the account's request count and ban risk low.
 - Risk accepted by the owner: YouTube/Google may suspend or ban the account, possibly the whole Google account. The warning says so in full.
 - Not yet verified on a phone: that Google allows this WebView sign-in, and that signed-in requests get past a bot check.
+
+## 2026-12-06 — YouTube library follows new releases automatically, experimental only (owner decision)
+
+The owner asked for the YouTube library (NewPipe Extractor) to update itself. Supersedes the read-only part of the 19 November decision for this one workflow.
+- Groovio moved to v0.27.1. v0.27 removed NewPipe's Android/iOS clients and their helper functions; Groovio's own TV/VR/Android InnerTube clients still resolve music first, and the only NewPipe user-agent lookup left lives in `StreamUserAgents`.
+- `Follow NewPipe Extractor` runs daily on `experimental`. If a newer, non-blocklisted release passes unit tests, lint and the APK build, it commits only the version line and requests an **experimental** release. It never touches `main` or stable; stable still needs phone approval.
+- If an automatic update breaks playback: add the version to `.github/extractor-blocklist` and revert its commit.
+
+## 2026-12-06 — Owner requested the full fix round
+
+Owner asked for every item from the 6 December review (signing keys deferred): sleep timer in the service, audio cache, parallel search and Spotify matching, playlist duplicates kept, id-exact download status, offline search/Home fixes, spoken Library items open directly, Player/Queue song menu, sharing, play history in backups, smart playlists, home-screen widget, Android Auto browsing and an optional fade between songs (not an overlapping crossfade).

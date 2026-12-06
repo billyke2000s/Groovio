@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SpeakerGroup
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -113,6 +114,8 @@ fun PlayerScreen(
     sleepTimer: SleepTimer? = null,
     onSetSleepTimer: (Int?) -> Unit = {},
     onSetSpeed: (Float) -> Unit = {},
+    /** Opens the full song menu (download, play next, queue, share…) for the current song. */
+    onMore: (() -> Unit)? = null,
 ) {
     var showingLyrics by rememberSaveable { mutableStateOf(false) }
     var choosingSpeed by rememberSaveable { mutableStateOf(false) }
@@ -201,6 +204,9 @@ fun PlayerScreen(
                     if (sleepTimer != null) "Sleep timer on" else "Sleep timer",
                     tint = if (sleepTimer != null) GroovioColors.Accent else GroovioColors.Text,
                 )
+            }
+            onMore?.let { more ->
+                IconButton(onClick = more) { Icon(Icons.Default.MoreVert, "More options for this song") }
             }
         }
 

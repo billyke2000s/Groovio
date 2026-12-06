@@ -36,6 +36,13 @@ class MainActivity : ComponentActivity() {
 
     /** "Share → Groovio" from Spotify or anywhere else: open it in Search. */
     private fun handleShare(intent: Intent?) {
+        // "Play <song> on Groovio" (Assistant / Android Auto voice) opens it in Search.
+        if (intent?.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            intent.getStringExtra(android.app.SearchManager.QUERY)?.takeIf { it.isNotBlank() }?.let {
+                (application as GroovioApplication).sharedText.value = it.take(200)
+            }
+            return
+        }
         if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() } ?: return
         (application as GroovioApplication).sharedText.value =

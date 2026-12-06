@@ -81,7 +81,9 @@ class OfflineStore(private val context: Context) {
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(
                     if (app.settings.wifiOnly.value) NetworkType.UNMETERED else NetworkType.CONNECTED
                 ).setRequiresStorageNotLow(true).build())
-                .addTag("audio-download").addTag("title:" + track.title.take(200)).build()
+                .addTag("audio-download").addTag("title:" + track.title.take(200))
+                .apply { track.artist?.takeIf { it.isNotBlank() }?.let { addTag("artist:" + it.take(200)) } }
+                .build()
             work.enqueueUniqueWork("match-download:$identity", ExistingWorkPolicy.KEEP, request)
         }
     }

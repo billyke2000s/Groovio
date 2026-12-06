@@ -87,3 +87,11 @@ Home's Music view excludes "Show" and "Audiobook" recent collections from its qu
 The "YouTube is blocking this network" message was shown for every `LOGIN_REQUIRED` answer and every HTTP 429, and it overrode every other error. YouTube also sends `LOGIN_REQUIRED` for age-restricted, private and members-only videos. Errors are now classified by `YouTubeErrors` into private, unavailable, members-only, region-blocked, age-restricted, bot check, rate-limited and sign-in-required. The most specific reason wins over a network-wide one, and YouTube's own reason text is shown under Groovio's summary. All InnerTube client errors are kept, not just the last one. Only bot checks and rate limits stop "skip unavailable tracks".
 
 Settings → YouTube account (optional) adds a sign-in behind a full-screen throwaway-account warning (see DECISIONS.md, 6 December 2026). Unit tests cover classification, SAPISIDHASH, cookie storage and request headers against canned responses. Real sign-in, signed-in playback and the new messages on a phone are **unverified**.
+
+## 6 December 2026 fix round (experimental; unit-tested, not yet phone-tested)
+
+Resolved in source from the known-gaps list above: items 1 (offline Home and offline search), 2 (repeated songs kept when copying a playlist), 3 (download status uses the exact video id; Spotify-match jobs also check the artist), 4 (saved shows/books open directly; Player has a ⋮ song menu and Queue rows open it on long-press), 5 (sleep timer enforced by the playback service) and the play-history part of 6.
+
+New: audio stream cache (400 MB, Settings → Storage → Clear audio cache), parallel search and Spotify matching, song sharing, smart playlists (On repeat, Forgotten favourites), a home-screen widget, Android Auto browsing and voice search, optional "Fade between songs", and NewPipe Extractor v0.27.1 with automatic experimental updates (see DECISIONS.md).
+
+Still open: signing-key migration (item 8); downloaded audio is still not in backups. Android Auto only lists sideloaded apps when "Unknown sources" is enabled in Android Auto's developer settings.
