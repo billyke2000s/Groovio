@@ -10,6 +10,7 @@ import com.groovio.app.online.SpotifyCollection
 import com.groovio.app.online.SpotifyImporter
 import com.groovio.app.online.YouTubeLinks
 import com.groovio.app.online.SpotifyLinks
+import com.groovio.app.online.YouTubeErrors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -23,8 +24,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
-import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import java.io.IOException
 
 data class SearchState(
@@ -109,9 +108,9 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         retryTick.value++
     }
 
-    private fun describe(e: Exception): String = when (e) {
-        is ReCaptchaException, is SignInConfirmNotBotException ->
-            "YouTube is blocking this network right now. Try again later or switch network."
+    private fun describe(e: Exception): String = YouTubeErrors.diagnose(e)?.let {
+        YouTubeErrors.message(it, getApplication<GroovioApplication>().youtubeAccount.isSignedIn)
+    } ?: when (e) {
         is IOException -> "Couldn't connect. Check your internet and try again."
         is IllegalArgumentException -> e.message ?: "Couldn't read that link."
         else -> "Search failed. Try again."

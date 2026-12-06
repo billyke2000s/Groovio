@@ -81,3 +81,9 @@ The proposed fix on the spoken-progress review branch separates **listening hist
 Home's Music view excludes "Show" and "Audiobook" recent collections from its quick-access and Jump back in shelves. The All view retains these mixed categories. Spoken offline discovery shows locally downloaded recordings rather than equating library bookmarks with downloads. The skip-unavailable setting is broadened to cover Media3-wrapped individual playback errors after the standard retry; blocked/disconnected networks are excluded and queue-sized consecutive failures prevent repeat-mode loops. Added regression tests cover these contracts.
 
 **Evidence:** source changes and tests are in a proposed branch only; this note does not claim a passing Android build or verified phone playback. Podcast/audio availability still depends on the extractor and individual uploads.
+
+## YouTube error messages and optional sign-in (6 December 2026 — experimental, unverified on a phone)
+
+The "YouTube is blocking this network" message was shown for every `LOGIN_REQUIRED` answer and every HTTP 429, and it overrode every other error. YouTube also sends `LOGIN_REQUIRED` for age-restricted, private and members-only videos. Errors are now classified by `YouTubeErrors` into private, unavailable, members-only, region-blocked, age-restricted, bot check, rate-limited and sign-in-required. The most specific reason wins over a network-wide one, and YouTube's own reason text is shown under Groovio's summary. All InnerTube client errors are kept, not just the last one. Only bot checks and rate limits stop "skip unavailable tracks".
+
+Settings → YouTube account (optional) adds a sign-in behind a full-screen throwaway-account warning (see DECISIONS.md, 6 December 2026). Unit tests cover classification, SAPISIDHASH, cookie storage and request headers against canned responses. Real sign-in, signed-in playback and the new messages on a phone are **unverified**.

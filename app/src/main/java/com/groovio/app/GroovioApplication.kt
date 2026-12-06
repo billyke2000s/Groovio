@@ -29,7 +29,15 @@ class GroovioApplication : Application() {
     val spoken by lazy { com.groovio.app.spoken.SpokenStore(this) }
 
     val settings: GroovioSettings by lazy { GroovioSettings(this) }
-    val youtube: YouTubeMusic by lazy { YouTubeMusic(dataSaver = { settings.dataSaver.value }, onlineAllowed = { !settings.offlineOnly.value }) }
+    /** Optional YouTube sign-in (cookies stay on this phone, excluded from backups). */
+    val youtubeAccount by lazy { com.groovio.app.online.YouTubeAccount.create(this) }
+    val youtube: YouTubeMusic by lazy {
+        YouTubeMusic(
+            dataSaver = { settings.dataSaver.value },
+            onlineAllowed = { !settings.offlineOnly.value },
+            auth = { origin -> youtubeAccount.authHeaders(origin) },
+        )
+    }
 
     /** The player's audio session, for the system equalizer (set by the playback service). */
     @Volatile var audioSessionId: Int = 0

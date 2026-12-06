@@ -82,6 +82,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenDownloads: () -> Unit = {},
     onSleepTimer: (Int?) -> Unit = {},
+    onSignInYouTube: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -102,6 +103,8 @@ fun SettingsScreen(
     val landscapeVideoMode by settings.landscapeVideoMode.collectAsStateWithLifecycle()
     val highResolutionMobileArtwork by settings.highResolutionMobileArtwork.collectAsStateWithLifecycle()
     val downloads by app.downloads.tracks.collectAsStateWithLifecycle()
+    val youtubeSignedIn by app.youtubeAccount.signedIn.collectAsStateWithLifecycle()
+    var confirmSignOut by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var confirmClearHistory by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
@@ -242,6 +245,11 @@ fun SettingsScreen(
             }
             note?.let { item { Text(it, color = GroovioColors.Accent, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp)) } }
 
+            item { Section("YouTube account (optional)") }
+            item {
+                if (youtubeSignedIn) Action("Signed in to YouTube", "Used only when YouTube refuses a song without it. Tap to sign out.") { confirmSignOut = true }
+                else Action("Sign in to YouTube", "Can get past bot checks and age limits. THROWAWAY ACCOUNT ONLY: it may be banned.", onSignInYouTube)
+            }
             item { Section("Updates") }
             item { Toggle("Experimental updates", "Opt in to test builds. These may contain unfinished changes.", experimentalUpdates) {
                 settings.setExperimentalUpdates(it); onCheckUpdates()
@@ -272,6 +280,15 @@ fun SettingsScreen(
                 TextButton(onClick = { onSleepTimer(minutes); showSleep = false; note = "Sleep timer: $label" }) { Text(label) }
             }
         } }, confirmButton = {})
+    if (confirmSignOut) AlertDialog(onDismissRequest = { confirmSignOut = false },
+        title = { Text("Sign out of YouTube?") },
+        text = { Text("The saved sign-in cookies are deleted from this phone. Songs play signed out again.") },
+        confirmButton = { TextButton(onClick = {
+            confirmSignOut = false
+            app.youtubeAccount.signOut(); clearWebSession(); app.youtube.clearCache()
+            note = "Signed out of YouTube"
+        }) { Text("Sign out") } },
+        dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } })
     if (confirmDeleteDownloads) AlertDialog(onDismissRequest = { confirmDeleteDownloads = false },
         title = { Text("Remove all downloaded songs?") }, text = { Text("You can download them again when connected.") },
         confirmButton = { TextButton(onClick = {

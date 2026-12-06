@@ -198,10 +198,9 @@ class GroovioPlaybackService : MediaSessionService() {
                     player.prepare()
                     player.playWhenReady = wantsPlay
                 } else {
-                    val causes = generateSequence<Throwable>(error) { it.cause }.take(10).toList()
-                    val blocked = causes.any { it is org.schabi.newpipe.extractor.exceptions.ReCaptchaException ||
-                        it is org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException ||
-                        it is com.groovio.app.online.InnertubeAudio.BlockedException }
+                    // Only a network-wide refusal (bot check, rate limit) stops skipping;
+                    // a private, removed or age-restricted song is an individual failure.
+                    val blocked = com.groovio.app.online.YouTubeErrors.diagnose(error)?.problem?.networkWide == true
                     val disconnected = !app.connectivity.online.value && error.errorCode in setOf(
                         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
