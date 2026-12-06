@@ -139,6 +139,14 @@ class YouTubeMusic(
         }
     }
 
+    /** Name and cover of a pasted playlist link, so it opens like a searched playlist. */
+    fun playlistById(listId: String): OnlineAlbum {
+        requireOnline()
+        val url = "https://www.youtube.com/playlist?list=$listId"
+        val info = PlaylistInfo.getInfo(service, url)
+        return OnlineAlbum(url, info.name, info.uploaderName, bestImage(info.thumbnails), "Playlist")
+    }
+
     /** Full collection in order. Do not silently download just its first page. */
     fun albumTracks(album: OnlineAlbum): List<OnlineTrack> {
         requireOnline()

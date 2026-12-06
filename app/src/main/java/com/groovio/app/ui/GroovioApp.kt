@@ -321,7 +321,7 @@ fun GroovioApp(
                             currentMediaId = state.currentMediaId,
                             onPlay = vm::playTracks,
                             spotifyImport = spotifyImport,
-                            onPlaySpotify = vm::playSpotify,
+                            onPlaySpotify = vm::playSpotify, onPlaySpotifyFrom = vm::playSpotifyFrom,
                             onDownload = { tracks, index -> vm.downloadOnline(tracks, index) },
                             onDownloadSpotify = { vm.playSpotify(it, true) },
                             downloadsEnabled = downloadsEnabled && !offline,
@@ -402,7 +402,7 @@ fun GroovioApp(
             SearchScreen(
                 vm = searchVm, currentMediaId = state.currentMediaId,
                 onPlay = vm::playTracks, spotifyImport = spotifyImport,
-                onPlaySpotify = vm::playSpotify,
+                onPlaySpotify = vm::playSpotify, onPlaySpotifyFrom = vm::playSpotifyFrom,
                 onDownload = { tracks, index -> vm.downloadOnline(tracks, index) },
                 onDownloadSpotify = { vm.playSpotify(it, true) },
                 downloadsEnabled = downloadsEnabled && !offline,

@@ -70,6 +70,7 @@ fun SearchScreen(
     onPlay: (List<OnlineTrack>, Int) -> Unit,
     spotifyImport: SpotifyImportProgress?,
     onPlaySpotify: (SpotifyCollection) -> Unit,
+    onPlaySpotifyFrom: (SpotifyCollection, Int) -> Unit = { c, _ -> onPlaySpotify(c) },
     onOpenAlbum: (OnlineAlbum) -> Unit,
     onMore: (TrackEntity) -> Unit,
     onDownload: ((List<OnlineTrack>, Int) -> Unit)? = null,
@@ -148,7 +149,7 @@ fun SearchScreen(
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = vm::retry) { Text("Try again") }
             }
-            state.spotify != null -> SpotifyResult(state.spotify!!, spotifyImport, onPlaySpotify, if (downloadsEnabled) onDownloadSpotify else null)
+            state.spotify != null -> SpotifyResult(state.spotify!!, spotifyImport, onPlaySpotify, if (downloadsEnabled) onDownloadSpotify else null, onPlaySpotifyFrom)
             state.query.isEmpty() && input.isBlank() && (!online || offlineOnly) -> Centered {
                 Text("Search downloaded songs, or open Your music from Home or Your Library.")
             }
@@ -267,6 +268,7 @@ private fun SpotifyResult(
     progress: SpotifyImportProgress?,
     onPlay: (SpotifyCollection) -> Unit,
     onDownload: ((SpotifyCollection) -> Unit)?,
+    onPlayFrom: (SpotifyCollection, Int) -> Unit,
 ) {
     val kind = when (collection.type) {
         "album" -> "Album"
@@ -317,7 +319,10 @@ private fun SpotifyResult(
         }
         items(collection.tracks.size) { i ->
             val t = collection.tracks[i]
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
+            // Tapping a song plays the collection from it (songs are matched to YouTube as they load).
+            Column(Modifier.fillMaxWidth()
+                .groovioClickable(onClickLabel = "Play ${t.title}") { onPlayFrom(collection, i) }
+                .padding(horizontal = 20.dp, vertical = 10.dp)) {
                 Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = listOfNotNull(t.artist, t.durationMs?.let(PlaybackText::time)).joinToString(" · ")
                 if (sub.isNotEmpty()) {

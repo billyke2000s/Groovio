@@ -328,12 +328,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
      * first match starts playing straight away and later matches are appended to the queue.
      */
     fun playSpotify(collection: SpotifyCollection) = playSpotify(collection, false)
-    fun playSpotify(collection: SpotifyCollection, download: Boolean) {
+    /** Starts from the tapped song; earlier songs are still matched and queued before it. */
+    fun playSpotifyFrom(collection: SpotifyCollection, startIndex: Int) = playSpotify(collection, false, startIndex)
+    fun playSpotify(collection: SpotifyCollection, download: Boolean, startIndex: Int = 0) {
         importJob?.cancel()
         val historyTime = System.currentTimeMillis()
-        val historyTracks = mutableListOf<TrackEntity>()
+        // Keyed by playlist position so history keeps the playlist's order.
+        val historyTracks = java.util.TreeMap<Int, TrackEntity>()
         fun rememberImport() {
-            val snapshot = historyTracks.toList()
+            val snapshot = historyTracks.values.toList()
             if (snapshot.isNotEmpty() && collection.type != "track") rememberCollection(com.groovio.app.data.RecentCollection(
                 "spotify:" + (collection.sourceUrl ?: collection.name), collection.name,
                 if (collection.type == "album") "Album" else "Playlist",
@@ -351,7 +354,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             var missed = 0
             val total = collection.tracks.size
             _import.value = SpotifyImportProgress(collection.name, 0, 0, total, done = false)
-            for (track in collection.tracks) {
+            val start = startIndex.coerceIn(0, (total - 1).coerceAtLeast(0))
+            // Songs before the tapped one go in front of it, in playlist order.
+            var insertedBefore = 0
+            var startedAt = start
+            for (position in PlaybackText.startOrder(total, start)) {
+                val track = collection.tracks[position]
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val app = getApplication<GroovioApplication>()
                 if (app.settings.offlineOnly.value) {
@@ -364,7 +372,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     missed++
                 } else {
                     found++
-                    historyTracks.add(TrackMapping.fromOnline(match.copy(title = track.title, artist = track.artist ?: match.artist)))
+                    historyTracks[position] = TrackMapping.fromOnline(match.copy(title = track.title, artist = track.artist ?: match.artist))
                     // Spotify's title/artist read better than YouTube's upload titles.
                     val item = OnlineMedia.mediaItem(match.copy(title = track.title, artist = track.artist ?: match.artist))
                     if (!started) {
@@ -372,7 +380,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         c.prepare()
                         c.play()
                         started = true
+                        startedAt = position
                         rememberImport()
+                    } else if (position < startedAt) {
+                        c.addMediaItem(insertedBefore++, item)
                     } else {
                         c.addMediaItem(item)
                     }
