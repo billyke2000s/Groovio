@@ -1,5 +1,7 @@
 package com.groovio.app.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -13,6 +15,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -80,6 +87,7 @@ private object Routes {
     const val DOWNLOADS = "downloads"
     const val LOCAL_FILES = "local_files"
     const val SEARCH = "full_search"
+    const val YOUTUBE_SIGN_IN = "youtube_sign_in"
 }
 
 private enum class Tab(val label: String, val icon: ImageVector) {
@@ -160,6 +168,7 @@ fun GroovioApp(
     val downloaded by app.downloads.tracks.collectAsStateWithLifecycle()
     val notice by app.playbackNotice.collectAsStateWithLifecycle()
     val offline = !online || offlineOnly
+    val downloadedIds = remember(downloaded) { downloaded.mapTo(HashSet()) { it.mediaId } }
     LaunchedEffect(online, offlineOnly) { if (online && !offlineOnly) homeVm.loadDiscover() }
     val shared by app.sharedText.collectAsStateWithLifecycle()
     LaunchedEffect(shared) {
@@ -256,11 +265,18 @@ fun GroovioApp(
                                                 containerColor = GroovioColors.SurfaceHigh, selectedContainerColor = GroovioColors.Accent, selectedLabelColor = GroovioColors.OnAccent))
                                     }
                                 }
-                                com.groovio.app.spoken.SpokenScreen(homeFilter, vm::playTracks, vm::downloadOnline)
+                                com.groovio.app.spoken.SpokenScreen(
+                                    homeFilter, vm::playTracks, vm::downloadOnline,
+                                    playbackError = state.error?.takeIf {
+                                        app.spoken.saved.value.any { item ->
+                                            "yt:${item.track.id}" == state.currentMediaId && item.kind == homeFilter
+                                        }
+                                    },
+                                )
                             }
                         } else HomeScreen(
                             filter = homeFilter, onFilter = { homeFilter = it },
-                            recentCollections = recentCollections,
+                            recentCollections = if (offline) com.groovio.app.ui.home.OfflineHome.collections(recentCollections, downloadedIds) else recentCollections,
                             onOpenCollection = { openDetail(Detail.Collection(it)) },
                             onOpenMix = { mix ->
                                 openDetail(Detail.Collection(RecentCollection(
@@ -269,7 +285,7 @@ fun GroovioApp(
                                     mix.tracks.map(TrackMapping::fromOnline),
                                 )))
                             },
-                            recent = recent,
+                            recent = if (offline) com.groovio.app.ui.home.OfflineHome.tracks(recent, downloadedIds) else recent,
                             likedCount = liked.size,
                             playlists = playlists,
                             currentMediaId = state.currentMediaId,
@@ -290,7 +306,7 @@ fun GroovioApp(
                             onPlayChart = vm::playSpotify,
                             onDownloadChart = { vm.playSpotify(it, true) },
                             downloadsEnabled = downloadsEnabled,
-                            personalMixes = personalMixes, onSaveMix = homeVm::saveMix, mixNotice = mixNotice,
+                            personalMixes = if (offline) com.groovio.app.ui.home.OfflineHome.mixes(personalMixes, downloadedIds) else personalMixes, onSaveMix = homeVm::saveMix, mixNotice = mixNotice,
                             hiddenHomeCards = hiddenHomeCards,
                             onPlaylistLongPress = openCollectionMenu,
                             mix = if (offline) null else mix,
@@ -305,9 +321,9 @@ fun GroovioApp(
                         Tab.SEARCH, Tab.CREATE -> SearchScreen(
                             vm = searchVm,
                             currentMediaId = state.currentMediaId,
-                            onPlay = vm::playTracks,
+                            onPlay = vm::playTracks, onPlayStored = vm::playStored,
                             spotifyImport = spotifyImport,
-                            onPlaySpotify = vm::playSpotify,
+                            onPlaySpotify = vm::playSpotify, onPlaySpotifyFrom = vm::playSpotifyFrom,
                             onDownload = { tracks, index -> vm.downloadOnline(tracks, index) },
                             onDownloadSpotify = { vm.playSpotify(it, true) },
                             downloadsEnabled = downloadsEnabled && !offline,
@@ -387,8 +403,8 @@ fun GroovioApp(
             androidx.activity.compose.BackHandler { nav.popBackStack() }
             SearchScreen(
                 vm = searchVm, currentMediaId = state.currentMediaId,
-                onPlay = vm::playTracks, spotifyImport = spotifyImport,
-                onPlaySpotify = vm::playSpotify,
+                onPlay = vm::playTracks, onPlayStored = vm::playStored, spotifyImport = spotifyImport,
+                onPlaySpotify = vm::playSpotify, onPlaySpotifyFrom = vm::playSpotifyFrom,
                 onDownload = { tracks, index -> vm.downloadOnline(tracks, index) },
                 onDownloadSpotify = { vm.playSpotify(it, true) },
                 downloadsEnabled = downloadsEnabled && !offline,
@@ -430,6 +446,7 @@ fun GroovioApp(
                 sleepTimer = sleepTimer,
                 onSetSleepTimer = vm::setSleepTimer,
                 onSetSpeed = vm::setSpeed,
+                onMore = { vm.currentTrack()?.let(openMenu) },
             )
         }
         composable(Routes.LOCAL_FILES) {
@@ -462,6 +479,13 @@ fun GroovioApp(
                 onBack = { nav.popBackStack() },
                 onOpenDownloads = { nav.navigate(Routes.DOWNLOADS) { launchSingleTop = true } },
                 onSleepTimer = vm::setSleepTimer,
+                onSignInYouTube = { nav.navigate(Routes.YOUTUBE_SIGN_IN) { launchSingleTop = true } },
+            )
+        }
+        composable(Routes.YOUTUBE_SIGN_IN) {
+            com.groovio.app.ui.settings.YouTubeSignInScreen(
+                onBack = { nav.popBackStack() },
+                onSignedIn = { nav.popBackStack() },
             )
         }
         composable(Routes.QUEUE) {
@@ -471,6 +495,7 @@ fun GroovioApp(
                 onPlayAt = vm::playAt,
                 onRemoveAt = vm::removeAt,
                 onMove = vm::move,
+                onMoreAt = { index -> vm.trackAt(index)?.let(openMenu) },
             )
         }
     }
@@ -486,18 +511,28 @@ fun GroovioApp(
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { dismissedUpdate = available.update.version },
             title = { Text("Groovio update") },
-            text = { Column {
-                Text(available.update.version)
-                when (available) {
-                    is com.groovio.app.ui.home.UpdateState.Downloading -> {
-                        Text("Downloading…")
-                        androidx.compose.material3.LinearProgressIndicator(progress = { available.progress.coerceIn(0f, 1f) })
+            text = {
+                Column(Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState())) {
+                    Text(available.update.version)
+                    Spacer(Modifier.height(12.dp))
+                    Text("What's new", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+                    Text(available.update.changes ?: "No itemised changelog for this version. The GitHub release has more details.")
+                    androidx.compose.material3.TextButton(onClick = {
+                        app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(available.update.pageUrl))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }) { Text("Full release notes on GitHub") }
+                    Spacer(Modifier.height(8.dp))
+                    when (available) {
+                        is com.groovio.app.ui.home.UpdateState.Downloading -> {
+                            Text("Downloading…")
+                            androidx.compose.material3.LinearProgressIndicator(progress = { available.progress.coerceIn(0f, 1f) })
+                        }
+                        is com.groovio.app.ui.home.UpdateState.Failed -> Text(available.message)
+                        is com.groovio.app.ui.home.UpdateState.NeedsPermission -> Text("Allow installation, then return to Groovio.")
+                        else -> Text("On Android 10+, Groovio saves a library JSON backup before installation. The installer must say Update, not Uninstall. JSON backups exclude audio and individual song-play history.")
                     }
-                    is com.groovio.app.ui.home.UpdateState.Failed -> Text(available.message)
-                    is com.groovio.app.ui.home.UpdateState.NeedsPermission -> Text("Allow installation, then return to Groovio.")
-                    else -> Text("Groovio will first back up your library, playlists, likes, settings and listening history to Downloads/Groovio. The installer must say Update, not Uninstall. Downloaded audio is not included in the JSON backup.")
                 }
-            } },
+            },
             confirmButton = { if (available !is com.groovio.app.ui.home.UpdateState.Downloading)
                 androidx.compose.material3.TextButton(onClick = homeVm::startUpdate) { Text(
                     if (available is com.groovio.app.ui.home.UpdateState.Failed) "Retry" else "Install update") }

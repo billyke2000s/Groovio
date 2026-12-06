@@ -60,6 +60,13 @@ data class PlayerUiState(
 }
 
 object PlaybackText {
+    /** Positions to resolve when starting a collection at [start]: start..end, then 0 until start. */
+    fun startOrder(size: Int, start: Int): List<Int> {
+        if (size <= 0) return emptyList()
+        val s = start.coerceIn(0, size - 1)
+        return (s until size) + (0 until s)
+    }
+
     /** "3:07", "1:02:05"; negative or unknown values become "0:00". */
     fun time(ms: Long?): String {
         val total = ((ms ?: 0L).coerceAtLeast(0L)) / 1000

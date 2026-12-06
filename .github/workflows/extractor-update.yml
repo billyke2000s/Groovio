@@ -1,27 +1,32 @@
-name: Check NewPipe Extractor compatibility
-# Daily discovery/testing only. Never modifies main or publishes an APK.
+name: Follow NewPipe Extractor
+# Owner decision 2026-12-06: keep the YouTube library current automatically, on the
+# EXPERIMENTAL channel only. Daily: if a newer, non-blocklisted NewPipe Extractor builds and
+# passes every test, bump it on `experimental` and publish an experimental APK.
+# Never touches the stable branch or channel; stable still needs phone approval.
 on:
   schedule:
     - cron: '17 5 * * *'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  actions: write
 
 concurrency:
-  group: extractor-compatibility-check
+  group: extractor-follow
   cancel-in-progress: false
 
 jobs:
-  check:
+  follow:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
+      TARGET_BRANCH: experimental
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: experimental
           fetch-depth: 0
       - name: Look for a newer extractor
         id: check
@@ -32,7 +37,7 @@ jobs:
           echo "Current: $current | Latest: $latest"
           newest=$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -1)
           if [ "$latest" = "$current" ] || [ "$newest" != "$latest" ]; then
-            echo "Already up to date." >> "$GITHUB_STEP_SUMMARY"
+            echo "Already up to date ($current)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if grep -qx "$latest" .github/extractor-blocklist; then
@@ -41,11 +46,12 @@ jobs:
           fi
           echo "update=$latest" >> "$GITHUB_OUTPUT"
           echo "current=$current" >> "$GITHUB_OUTPUT"
-      - name: Try candidate in this runner only
+      - name: Apply candidate (extractor version line only)
         if: steps.check.outputs.update != ''
         shell: bash
         run: |
           sed -i "s/NewPipeExtractor:${{ steps.check.outputs.current }}/NewPipeExtractor:${{ steps.check.outputs.update }}/" app/build.gradle.kts
+          git diff --stat
       - uses: actions/setup-java@v4
         if: steps.check.outputs.update != ''
         with:
@@ -57,15 +63,27 @@ jobs:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
         if: steps.check.outputs.update != ''
-      - name: Test the candidate without publishing
+      - name: Test the candidate
         id: test
         if: steps.check.outputs.update != ''
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace
-      - name: Summarise candidate
-        if: always() && steps.check.outputs.update != ''
+      - name: Commit to experimental and request an experimental release
+        if: steps.check.outputs.update != '' && steps.test.outcome == 'success'
         shell: bash
         run: |
-          echo "## NewPipe Extractor compatibility test" >> "$GITHUB_STEP_SUMMARY"
-          echo "Candidate: ${{ steps.check.outputs.update }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Build result: ${{ steps.test.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "No code was pushed and no release was published. Apply and phone-test manually before a release." >> "$GITHUB_STEP_SUMMARY"
+          version='${{ steps.check.outputs.update }}'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add app/build.gradle.kts
+          git commit -m "Update NewPipe Extractor to $version (automatic, experimental only)"
+          git push origin "HEAD:$TARGET_BRANCH"
+          gh workflow run experimental.yml --ref "$TARGET_BRANCH" \
+            -f changes="Updated the YouTube library to $version so search and playback keep up with YouTube changes."
+          echo "Committed $version to $TARGET_BRANCH and requested an experimental release." >> "$GITHUB_STEP_SUMMARY"
+          echo "If it breaks playback, add $version to .github/extractor-blocklist and revert the commit." >> "$GITHUB_STEP_SUMMARY"
+      - name: Report a failing candidate
+        if: failure() && steps.check.outputs.update != ''
+        shell: bash
+        run: |
+          echo "## NewPipe Extractor ${{ steps.check.outputs.update }} failed tests" >> "$GITHUB_STEP_SUMMARY"
+          echo "Nothing was pushed or published. Groovio needs a code change before it can use this version." >> "$GITHUB_STEP_SUMMARY"

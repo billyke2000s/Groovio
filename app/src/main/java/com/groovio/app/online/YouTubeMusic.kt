@@ -59,12 +59,19 @@ class YouTubeMusic(
     /** Settings → Audio quality → Data saver. */
     private val dataSaver: () -> Boolean = { false },
     private val onlineAllowed: () -> Boolean = { true },
+    /** Optional YouTube sign-in: request headers for the account, or null when signed out. */
+    private val auth: (origin: String) -> Map<String, String>? = { null },
 ) {
 
     private fun requireOnline() { if (!onlineAllowed()) throw java.io.IOException("Offline mode is enabled") }
 
     private val service = ServiceList.YouTube
     private val cache = ConcurrentHashMap<String, ResolvedAudio>()
+    // Signed URLs rejected by the media host cannot be retried unchanged.
+    // This is used only by the spoken-content fallback; music is untouched.
+    private val rejectedSpokenUrls = ConcurrentHashMap<String, MutableSet<String>>()
+    private val spokenProbe = StreamProbe()
+
 
     /** Songs only (YouTube Music "songs" filter), so videos, covers and uploads rank lower. */
     fun searchSpokenCollections(query: String): List<OnlineAlbum> {
@@ -134,6 +141,14 @@ class YouTubeMusic(
         }
     }
 
+    /** Name and cover of a pasted playlist link, so it opens like a searched playlist. */
+    fun playlistById(listId: String): OnlineAlbum {
+        requireOnline()
+        val url = "https://www.youtube.com/playlist?list=$listId"
+        val info = PlaylistInfo.getInfo(service, url)
+        return OnlineAlbum(url, info.name, info.uploaderName, bestImage(info.thumbnails), "Playlist")
+    }
+
     /** Full collection in order. Do not silently download just its first page. */
     fun albumTracks(album: OnlineAlbum): List<OnlineTrack> {
         requireOnline()
@@ -193,23 +208,100 @@ class YouTubeMusic(
     }
 
     /** The Discord bot's way of getting audio (TV / Android VR clients), on the phone. */
-    private val innertube = InnertubeAudio(clock = clock)
+    private val innertube = InnertubeAudio(clock = clock, auth = auth)
 
-    fun resolve(videoId: String): ResolvedAudio {
+    fun resolve(videoId: String, spoken: Boolean = false): ResolvedAudio {
         requireOnline()
         val saver = dataSaver()
-        val key = if (saver) "$videoId|saver" else videoId
+        val key = if (spoken) "$videoId|spoken|$saver" else if (saver) "$videoId|saver" else videoId
         cache[key]?.let { if (clock() - it.resolvedAtMs < URL_TTL_MS) return it }
-        // 1) The bot's method; 2) NewPipe's own extraction as a fallback.
+        if (spoken) return resolveSpoken(videoId, saver, key)
+        // Ordinary music retains its existing source selection and request count.
         val first = runCatching { innertube.resolve(videoId, saver) }
         first.getOrNull()?.let { cache[key] = it; return it }
         return try {
             resolveWithNewPipe(videoId, saver).also { cache[key] = it }
         } catch (e: Exception) {
-            // Report the bot-method error if NewPipe failed too, so "blocked" is shown accurately.
             first.exceptionOrNull()?.let { e.addSuppressed(it) }
             throw e
         }
+    }
+
+    /** An actual 403/404 during playback marks this signed URL unusable for the next retry. */
+    fun rejectSpokenSource(videoId: String) {
+        val rejected = rejectedSpokenUrls.getOrPut(videoId) { ConcurrentHashMap.newKeySet<String>() }
+        for (key in listOf("$videoId|spoken|true", "$videoId|spoken|false")) {
+            cache.remove(key)?.let { rejected.add(it.url) }
+        }
+        // Avoid retaining long-lived per-recording URL sets forever.
+        if (rejectedSpokenUrls.size > 80) rejectedSpokenUrls.clear()
+    }
+
+    /** For spoken recordings, test actual CDN byte ranges and switch source if one is rejected. */
+    private fun resolveSpoken(videoId: String, saver: Boolean, key: String): ResolvedAudio {
+        val rejected = rejectedSpokenUrls.getOrPut(videoId) { ConcurrentHashMap.newKeySet<String>() }
+        val selector = SpokenSourceSelector(spokenProbe::verify, rejected)
+        fun accept(candidate: ResolvedAudio): ResolvedAudio? =
+            selector.tryCandidate(candidate)?.also { cache[key] = it }
+
+        // Do not trust the initial extractor result: a valid API response can carry
+        // a CDN URL that returns HTTP 403, especially for long recordings.
+        for (client in InnertubeAudio.CLIENTS) {
+            val candidate = runCatching { innertube.resolveWith(client, videoId, saver) }.getOrNull() ?: continue
+            accept(candidate)?.let { return it }
+        }
+        // Optional sign-in: one signed-in TV request, only when the user has signed in.
+        if (innertube.canSignIn) {
+            runCatching { innertube.resolveWith(InnertubeAudio.TV, videoId, saver, signedIn = true) }
+                .getOrNull()?.let { accept(it)?.let { selected -> return selected } }
+        }
+
+        // NewPipe may offer other audio bitrates/codecs or an older muxed file.
+        // Try up to five audio-only variants before resorting to a small muxed file.
+        val info = runCatching {
+            StreamInfo.getInfo(service, service.streamLHFactory.fromId(videoId).url)
+        }.getOrNull()
+        if (info != null) {
+            val remaining = info.audioStreams.map {
+                AudioCandidate(
+                    url = if (it.isUrl) it.content else "",
+                    codec = it.codec,
+                    bitrate = if (it.averageBitrate > 0) it.averageBitrate else it.bitrate,
+                    progressive = it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP,
+                    originalTrack = it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL,
+                )
+            }.toMutableList()
+            repeat(5) {
+                val next = StreamSelector.choose(remaining, saver) ?: return@repeat
+                remaining.remove(next)
+                accept(resolvedFromNewPipe(next.url, next.codec, next.bitrate))?.let { return it }
+            }
+            val muxed = info.videoStreams.map {
+                MuxedAudioFallback.Candidate(
+                    url = if (it.isUrl) it.content else "",
+                    resolution = it.resolution,
+                    progressive = it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP,
+                )
+            }.toMutableList()
+            repeat(3) {
+                val next = MuxedAudioFallback.choose(muxed) ?: return@repeat
+                muxed.remove(next)
+                accept(resolvedFromNewPipe(next.url, null, 0))?.let { return it }
+            }
+        }
+        // Final client-side alternative: the native Android player API may
+        // offer a playable audio stream or a small progressive MP4 when the
+        // TV/VR and NewPipe streams are rejected. Verify both byte ranges.
+        runCatching { innertube.resolveWith(InnertubeAudio.ANDROID, videoId, saver) }
+            .getOrNull()?.let { accept(it)?.let { selected -> return selected } }
+        runCatching { innertube.resolveWith(InnertubeAudio.ANDROID, videoId, saver, muxedOnly = true) }
+            .getOrNull()?.let { accept(it)?.let { selected -> return selected } }
+        throw SpokenSourceRejectedException(selector.lastHttpCode)
+    }
+
+    private fun resolvedFromNewPipe(url: String, codec: String?, bitrate: Int): ResolvedAudio {
+        val userAgent = (com.groovio.app.online.StreamUserAgents.forNewPipeUrl(url) ?: NewPipeDownloader.USER_AGENT)
+        return ResolvedAudio(url, codec, bitrate, mapOf("User-Agent" to userAgent), clock())
     }
 
     private fun resolveWithNewPipe(videoId: String, saver: Boolean): ResolvedAudio {
@@ -225,18 +317,25 @@ class YouTubeMusic(
                     originalTrack = it.audioTrackType == null ||
                         it.audioTrackType == AudioTrackType.ORIGINAL,
                 )
-            }
-            , saver,
-        ) ?: throw NoPlayableAudioException(videoId)
+            }, saver,
+        )
+        // Some long recordings have no separate audio representation at all.
+        // NewPipe lists progressive video+audio files in videoStreams. Only use
+        // these if audio-only is genuinely absent; the service disables the
+        // video track so Groovio never starts a video renderer.
+        val muxed = if (chosen == null) MuxedAudioFallback.choose(info.videoStreams.map {
+            MuxedAudioFallback.Candidate(
+                url = if (it.isUrl) it.content else "",
+                resolution = it.resolution,
+                progressive = it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP,
+            )
+        }) else null
+        val streamUrl = chosen?.url ?: muxed?.url ?: throw NoPlayableAudioException(videoId)
         // Each YouTube client's stream URLs expect that client's user agent.
-        val userAgent = when {
-            YoutubeParsingHelper.isVisionOsStreamingUrl(chosen.url) -> YoutubeParsingHelper.getVisionOsUserAgent(null)
-            YoutubeParsingHelper.isAndroidStreamingUrl(chosen.url) -> YoutubeParsingHelper.getAndroidUserAgent(null)
-            YoutubeParsingHelper.isIosStreamingUrl(chosen.url) -> YoutubeParsingHelper.getIosUserAgent(null)
-            else -> null
-        }
+        val userAgent = com.groovio.app.online.StreamUserAgents.forNewPipeUrl(streamUrl)
         val headers = userAgent?.let { mapOf("User-Agent" to it) } ?: emptyMap()
-        return ResolvedAudio(chosen.url, chosen.codec, chosen.bitrate, headers, clock())
+        // A muxed stream's actual audio codec is measured by Media3, not guessed.
+        return ResolvedAudio(streamUrl, chosen?.codec, chosen?.bitrate ?: 0, headers, clock())
     }
 
     /** Forget a cached URL, e.g. after the host rejected it as expired. */
@@ -246,6 +345,8 @@ class YouTubeMusic(
     fun invalidate(videoId: String) {
         cache.remove(videoId)
         cache.remove("$videoId|saver")
+        cache.remove("$videoId|spoken|false")
+        cache.remove("$videoId|spoken|true")
     }
 
     private fun toTrack(item: StreamInfoItem): OnlineTrack? {

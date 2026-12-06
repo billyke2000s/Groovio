@@ -17,7 +17,7 @@ These rules apply to every contributor and coding agent. Read this file before e
 - Reuse ideas from the existing Discord bot's track matching only after adapting and testing them for Android; no runtime dependence on the bot.
 - Avoid WebView as the application shell; no unnecessary dependencies.
 - Keep network operations off the main thread, support cancellation, timeouts, and bounded retries.
-- No credentials or secrets committed to Git. Do not log tokens or private user information.
+- Do not add secrets/credentials to Git or logs. **Historical exception:** this repository already contains publicly committed APK signing material and its credentials. This is a security exposure, not a precedent; do not print them, promise authenticity from this signer or silently rotate it without an Android update-compatibility plan.
 
 ## Audio quality contract
 - Select the highest-quality *available original* stream compatible with the device and permitted source.
@@ -43,10 +43,11 @@ These rules apply to every contributor and coding agent. Read this file before e
 - Run lint, unit tests, and an Android build before marking a release ready; report anything unverified.
 - Preserve existing behaviour unless the task explicitly changes it.
 
-## Releases and update notices
-- Publishing stable or experimental APKs requires a **manual GitHub Actions workflow_dispatch** with a short human-readable feature/fix list, not a commit subject. Never make a release automatic merely because CI passed.
-- Reject releases without Android app/source/dependency changes since the previous reachable release of the same channel. The scheduled NewPipe compatibility job is read-only and must not push or publish.
-- The confirmed v0.1.71 owner-phone playback baseline and stable audio guard remain intact. Documentation-only workflow safety changes do not authorise playback changes.
+## Documentation and verification authority
+- [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) is the as-of-date inventory of implementation and evidence. [STATUS.md](STATUS.md) contains historical phases; [docs/EXPERIMENTAL_STATUS.md](docs/EXPERIMENTAL_STATUS.md) is a dated development record. Never describe a historical checkpoint as the present feature status.
+- The owner confirmed phone playback for experimental v0.1.259 at `76651dc672b096d7185e5a340064aaf36d6ae9ce` on 2026-12-06 and approved promoting it to stable (previously v0.1.71 at `6d2c55a`). Newer experimental audio requires explicit phone confirmation. Do not alter `docs/PHONE_PLAYBACK_APPROVAL.json` without it.
+- Main branch presence and green CI do not establish phone playback. The extractor-update workflow is now a read-only scheduled compatibility check; it must not push to main or publish. Releases require a manual workflow dispatch, meaningful app-source differences and a human-readable change list. The stable phone-playback guard still applies.
+- When asked for docs-only edits, do not alter Kotlin, XML, Gradle, workflows, APKs, screenshots, signing files or approval records.
 
 ## Agent workflow
 1. Read this file and inspect relevant code and docs.
@@ -56,8 +57,10 @@ These rules apply to every contributor and coding agent. Read this file before e
 5. Report changed files, checks actually run, failures, and remaining limitations.
 6. Never silently remove features, add paid dependencies, or bypass licensing/security requirements.
 
-## Initial milestones
-1. Buildable Android Studio project with CI.
-2. Exact agreed player UI with real local-file playback and inline actual codec metadata.
-3. Online search and playback (YouTube Music via NewPipe Extractor), Spotify-link import using the ported matcher.
-4. Persistent favourites, playlists, history and playback state for online and local tracks.
+## Foundation milestones (implemented in source; device verification varies)
+1. Android Studio project and CI tests/lint/APK build.
+2. Groovio full player, local-file path and inline actual codec metadata.
+3. YouTube Music discovery/source resolution and Spotify link metadata matching.
+4. Room favourites, playlists, history and playback state.
+
+These are **not blanket on-device playback claims**. See [CURRENT_STATE](docs/CURRENT_STATE.md) for remaining gaps.

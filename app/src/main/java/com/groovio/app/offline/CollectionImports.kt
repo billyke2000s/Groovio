@@ -7,6 +7,9 @@ import com.groovio.app.data.TrackEntity
 import com.groovio.app.online.SpotifyCollection
 import com.groovio.app.online.SpotifyTrack
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -60,11 +63,21 @@ class CollectionImportWorker(context: Context, params: WorkerParameters) : Corou
             val playlist = j.getLong("playlist")
             if (app.library.playlistName(playlist).first() == null) return@withContext Result.failure()
             val tracks = j.getJSONArray("tracks")
-            for (index in j.getInt("next") until tracks.length()) {
-                if (isStopped) return@withContext Result.retry()
+            // Several YouTube searches at once; results are still saved strictly in order,
+            // so the resume point ("next") and playlist positions are unchanged.
+            val gate = Semaphore(PARALLEL_MATCHES)
+            // Parsed up front: background searches never touch the JSON being saved.
+            val wanted = (j.getInt("next") until tracks.length()).associateWith { index ->
                 val t = tracks.getJSONObject(index)
-                val track = SpotifyTrack(t.getString("title"), t.optString("artist").ifBlank { null }, t.optLong("duration").takeIf { it > 0 }, t.optString("uri"))
-                val match = app.spotify.match(track)
+                SpotifyTrack(t.getString("title"), t.optString("artist").ifBlank { null }, t.optLong("duration").takeIf { it > 0 }, t.optString("uri"))
+            }
+            val pending = wanted.mapValues { (_, track) ->
+                async { gate.withPermit { track to runCatching { app.spotify.match(track) }.getOrNull() } }
+            }
+            for ((index, result) in pending) {
+                if (isStopped) { pending.values.forEach { it.cancel() }; return@withContext Result.retry() }
+                val t = tracks.getJSONObject(index)
+                val (track, match) = result.await()
                 if (match != null) {
                     val stored = TrackEntity("yt:${match.id}", track.title, track.artist ?: match.artist, match.thumbnailUrl)
                     // Original position is the idempotency key, including any unavailable gaps.
@@ -86,3 +99,6 @@ class CollectionImportWorker(context: Context, params: WorkerParameters) : Corou
         catch (_: Exception) { if (runAttemptCount < 2) Result.retry() else Result.failure(workDataOf("error" to "Import interrupted. Retry Save & play to continue.")) }
     }
 }
+
+/** YouTube searches run at once while importing a Spotify collection. */
+private const val PARALLEL_MATCHES = 4

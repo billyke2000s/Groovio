@@ -45,7 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import com.groovio.app.ui.player.GroovioArtwork
 import com.groovio.app.data.PlaylistSummary
 import com.groovio.app.data.TrackEntity
 import com.groovio.app.data.TrackMapping
@@ -103,11 +103,12 @@ fun HomeScreen(
     onFilter: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val firstRun = recent.isEmpty() && likedCount == 0 && playlists.isEmpty() && recentCollections.isEmpty()
+    val homeCollections = visibleCollectionsForHome(recentCollections, filter)
+    val firstRun = recent.isEmpty() && likedCount == 0 && playlists.isEmpty() && homeCollections.isEmpty()
     val tiles = buildList {
         // Always-visible entry point in addition to the header folder icon.
         add(Tile("local-files", "Your music", Icons.Default.FolderOpen, null, onClick = onOpenFiles))
-        recentCollections.filter {
+        homeCollections.filter {
             HomeCardVisibility.visible(hiddenHomeCards, "quick", it.id)
         }.take(5).forEach { c ->
             add(Tile("collection:${c.id}", c.title, Icons.AutoMirrored.Filled.QueueMusic, c.artworkUri,
@@ -116,7 +117,7 @@ fun HomeScreen(
         }
         if (size < 6 && likedCount > 0 && none { it.key == "collection:liked" }) add(Tile("liked", "Liked songs", Icons.Default.Favorite, null, onClick = onOpenLiked))
         playlists.filter { p ->
-            recentCollections.none { it.playlistId == p.id } &&
+            homeCollections.none { it.playlistId == p.id } &&
                 HomeCardVisibility.visible(hiddenHomeCards, "quick", "playlist:${p.id}")
         }.take(6 - size).forEach { p ->
             val collection = com.groovio.app.data.RecentCollection(
@@ -130,6 +131,11 @@ fun HomeScreen(
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.foundation.Image(
+                    androidx.compose.ui.res.painterResource(com.groovio.app.R.drawable.groovio_mark),
+                    contentDescription = "Groovio",
+                    modifier = Modifier.padding(end = 10.dp).size(30.dp),
+                )
                 Text(greeting(), fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 androidx.compose.material3.IconButton(onClick = onOpenFiles) {
                     Icon(Icons.Default.FolderOpen, "Your music and downloads")
@@ -165,7 +171,7 @@ fun HomeScreen(
             }
         }
 
-        val visibleJump = recentCollections.filter {
+        val visibleJump = homeCollections.filter {
             HomeCardVisibility.visible(hiddenHomeCards, "jump", it.id)
         }
         if (visibleJump.isNotEmpty()) {
@@ -312,21 +318,21 @@ private fun QuickTile(tile: Tile, modifier: Modifier) {
     ) {
         Box(Modifier.size(56.dp).background(GroovioColors.ArtworkFallback), contentAlignment = Alignment.Center) {
             if (tile.artworkUri != null) {
-                AsyncImage(model = tile.artworkUri, contentDescription = null, contentScale = ContentScale.Crop,
+                GroovioArtwork(model = tile.artworkUri, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize())
             } else if (tile.artworkUris.size >= 4) {
                 Column(Modifier.fillMaxSize()) {
                     tile.artworkUris.take(4).chunked(2).forEach { pair ->
                         Row(Modifier.weight(1f)) {
                             pair.forEach { art ->
-                                AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Crop,
+                                GroovioArtwork(model = art, contentDescription = null, contentScale = ContentScale.Crop,
                                     modifier = Modifier.weight(1f).fillMaxSize())
                             }
                         }
                     }
                 }
             } else if (tile.artworkUris.isNotEmpty()) {
-                AsyncImage(model = tile.artworkUris.first(), contentDescription = null, contentScale = ContentScale.Crop,
+                GroovioArtwork(model = tile.artworkUris.first(), contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize())
             } else {
                 Icon(tile.icon ?: Icons.Default.MusicNote, contentDescription = null, tint = GroovioColors.Accent)
@@ -362,13 +368,13 @@ private fun SquareCard(
                 Column(Modifier.fillMaxSize()) {
                     artworkUris.take(4).chunked(2).forEach { pair ->
                         Row(Modifier.weight(1f)) { pair.forEach { art ->
-                            AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Crop,
+                            GroovioArtwork(model = art, contentDescription = null, contentScale = ContentScale.Crop,
                                 modifier = Modifier.weight(1f).fillMaxSize())
                         } }
                     }
                 }
             } else if (artworkUri != null) {
-                AsyncImage(model = artworkUri, contentDescription = null, contentScale = ContentScale.Crop,
+                GroovioArtwork(model = artworkUri, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize())
             } else {
                 Icon(icon, contentDescription = null, tint = GroovioColors.Accent, modifier = Modifier.size(48.dp))
@@ -409,6 +415,12 @@ private fun UpdateBanner(state: UpdateState, onUpdate: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(title, color = GroovioColors.OnAccent, fontWeight = FontWeight.Bold)
                 Text(detail, color = GroovioColors.OnAccent, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (state is UpdateState.Available || state is UpdateState.Ready) {
+                    state.update.changes?.lineSequence()?.firstOrNull()?.let { summary ->
+                        Text(summary, color = GroovioColors.OnAccent, fontSize = 12.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
             if (action != null) {
                 androidx.compose.material3.TextButton(onClick = onUpdate) {
@@ -432,3 +444,11 @@ private fun UpdateBanner(state: UpdateState, onUpdate: () -> Unit) {
         }
     }
 }
+
+/** Music is a real category filter, not just a highlighted Home tab. */
+internal fun visibleCollectionsForHome(
+    collections: List<com.groovio.app.data.RecentCollection>,
+    filter: String,
+): List<com.groovio.app.data.RecentCollection> =
+    if (filter == "Music") collections.filterNot { it.kind == "Show" || it.kind == "Audiobook" }
+    else collections

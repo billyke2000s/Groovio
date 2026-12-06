@@ -22,7 +22,7 @@ import com.groovio.app.ui.theme.GroovioColors
 import kotlinx.coroutines.*
 
 @Composable
-fun SpokenScreen(kind: String, onPlay: (List<OnlineTrack>, Int) -> Unit, onDownload: (List<OnlineTrack>, Int) -> Unit) {
+fun SpokenScreen(kind: String, onPlay: (List<OnlineTrack>, Int) -> Unit, onDownload: (List<OnlineTrack>, Int) -> Unit, playbackError: String? = null) {
     val app = LocalContext.current.applicationContext as GroovioApplication
     val followed by app.spoken.followed.collectAsStateWithLifecycle()
     val saved by app.spoken.saved.collectAsStateWithLifecycle()
@@ -33,31 +33,56 @@ fun SpokenScreen(kind: String, onPlay: (List<OnlineTrack>, Int) -> Unit, onDownl
     var results by remember(kind) { mutableStateOf<List<OnlineTrack>>(emptyList()) }
     var collections by remember(kind) { mutableStateOf<List<OnlineAlbum>>(emptyList()) }
     var opened by remember(kind) { mutableStateOf<SpokenCollection?>(null) }
+    // Opened from Library: show that exact show/book, not just the category.
+    val openRequest by app.spokenOpenRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(openRequest, followed, kind) {
+        val url = openRequest ?: return@LaunchedEffect
+        followed.firstOrNull { it.album.url == url && it.kind == kind }?.let {
+            opened = it
+            app.spokenOpenRequest.value = null
+        }
+    }
     var loading by remember(kind) { mutableStateOf(false) }
     var message by remember(kind) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(kind, offline, query) {
-        if (offline) { loading = false; return@LaunchedEffect }
+        if (offline) {
+            loading = false
+            results = emptyList()
+            collections = emptyList()
+            return@LaunchedEffect
+        }
         if (query.isNotBlank()) delay(300)
-        loading = true; message = null
+        loading = true
+        message = null
+        results = emptyList()
+        collections = emptyList()
+        // Publish recordings first. Collections are optional and load afterwards:
+        // avoid two simultaneous YouTube searches on the same phone/network.
+        val episodeQuery = query.ifBlank { if (kind == "Podcasts") "podcast full episode" else "public domain audiobook full book" }
+        val collectionsQuery = query.ifBlank { if (kind == "Podcasts") "podcast episodes" else "public domain audiobook chapters" }
         try {
-            val response = withContext(Dispatchers.IO) {
-                val tracks = async { app.youtube.searchSpoken(query.ifBlank { if (kind == "Podcasts") "podcast full episode" else "public domain audiobook full book" }) }
-                val albums = async {
-                    try { app.youtube.searchSpokenCollections(query.ifBlank { if (kind == "Podcasts") "podcast episodes" else "public domain audiobook chapters" }) }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { emptyList() }
-                }
-                tracks.await() to albums.await()
+            val tracks = withTimeoutOrNull(20_000) {
+                runInterruptible(Dispatchers.IO) { app.youtube.searchSpoken(episodeQuery) }
             }
-            results = response.first; collections = response.second
-            if (results.isEmpty() && collections.isEmpty()) message = "Nothing found. Try another show, author or title."
+            if (tracks == null) message = "Episode search timed out. Try again or search by title."
+            results = tracks.orEmpty()
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { message = "Couldn't refresh right now. Your saved listening is still here." }
-        finally { loading = false }
+        catch (_: Exception) {
+            message = "Couldn't refresh recordings. Your saved listening is still here."
+        } finally { loading = false }
+        try {
+            collections = withTimeoutOrNull(20_000) {
+                runInterruptible(Dispatchers.IO) { app.youtube.searchSpokenCollections(collectionsQuery) }
+            }.orEmpty()
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Collections are optional and never gate recordings. */ }
+        if (results.isEmpty() && collections.isEmpty() && message == null) {
+            message = "Nothing found. Try another show, author or title."
+        }
     }
     fun play(track: OnlineTrack) {
-        app.spoken.save(track, kind)
+        app.spoken.remember(track, kind)
         val collection = opened
         if (collection != null) {
             val entry = com.groovio.app.data.RecentCollection(collection.album.url, collection.album.title,
@@ -87,6 +112,10 @@ fun SpokenScreen(kind: String, onPlay: (List<OnlineTrack>, Int) -> Unit, onDownl
                 IconButton(onClick = { opened = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to $kind") }
                 Text(if (kind == "Podcasts") "Episodes" else "Chapters", style = MaterialTheme.typography.titleLarge)
             } }
+            if (playbackError != null) item {
+                Text("Playback: $playbackError", color = GroovioColors.Accent,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+            }
             item { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SpokenCover(detail.album.thumbnailUrl, Modifier.size(164.dp))
                 Text(detail.album.title, style = MaterialTheme.typography.headlineSmall)
@@ -109,7 +138,8 @@ fun SpokenScreen(kind: String, onPlay: (List<OnlineTrack>, Int) -> Unit, onDownl
                 StoredTrackRow(TrackMapping.fromOnline(track), false, { play(track) })
             }
         }
-    } else SpokenDiscovery(kind, results, collections, followed, saved, downloads.map { it.mediaId }.toSet(), loading, offline, downloadsEnabled, message, query,
+    } else SpokenDiscovery(kind, results, collections, followed, saved, downloads.map { it.mediaId }.toSet(), loading, offline, downloadsEnabled,
+        playbackError?.let { "Playback: $it" } ?: message, query,
         onQuery = { query = it }, onPlay = ::play, onSave = { app.spoken.save(it, kind) }, onRemove = { app.spoken.remove(it.id) },
         onDownload = { track ->
             app.spoken.save(track, kind)
