@@ -23,6 +23,12 @@ class MainActivity : ComponentActivity() {
         setContent { GroovioTheme { GroovioApp() } }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Safety net: never leave a stale "Offline" banner after returning to the app.
+        (application as GroovioApplication).connectivity.recheck()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleShare(intent)

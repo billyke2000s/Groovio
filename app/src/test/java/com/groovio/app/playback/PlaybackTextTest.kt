@@ -23,4 +23,11 @@ class PlaybackTextTest {
         assertEquals(Player.REPEAT_MODE_ONE, PlaybackText.nextRepeatMode(Player.REPEAT_MODE_ALL))
         assertEquals(Player.REPEAT_MODE_OFF, PlaybackText.nextRepeatMode(Player.REPEAT_MODE_ONE))
     }
+
+    @Test fun `tapping a song in a collection resolves it first, then the rest, then earlier songs`() {
+        org.junit.Assert.assertEquals(listOf(2, 3, 4, 0, 1), PlaybackText.startOrder(5, 2))
+        org.junit.Assert.assertEquals(listOf(0, 1, 2), PlaybackText.startOrder(3, 0))
+        org.junit.Assert.assertEquals(listOf(2, 0, 1), PlaybackText.startOrder(3, 9))
+        org.junit.Assert.assertEquals(emptyList<Int>(), PlaybackText.startOrder(0, 0))
+    }
 }

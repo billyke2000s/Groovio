@@ -73,10 +73,14 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val link = SpotifyLinks.findLink(q)
                 val youtubeId = YouTubeLinks.videoId(q)
+                val youtubePlaylist = YouTubeLinks.playlistId(q)
                 _state.value = try {
                     if (link != null) {
                         val collection = withContext(Dispatchers.IO) { spotify.load(link) }
                         SearchState(query = q, spotify = collection)
+                    } else if (youtubePlaylist != null) {
+                        val playlist = withContext(Dispatchers.IO) { youtube.playlistById(youtubePlaylist) }
+                        SearchState(query = q, playlists = listOf(playlist))
                     } else if (youtubeId != null) {
                         val track = withContext(Dispatchers.IO) { youtube.trackById(youtubeId) }
                         SearchState(query = q, results = listOf(track))

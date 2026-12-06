@@ -20,4 +20,13 @@ class YouTubeLinksTest {
         assertNull(YouTubeLinks.videoId("https://youtube.com.evil.test/watch?v=WSh-6ITDPOQ"))
         assertNull(YouTubeLinks.videoId("https://youtu.be/WSh-6ITDPOQ/extra"))
     }
+
+    @Test fun `recognises pasted playlist page links only`() {
+        assertEquals("PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG",
+            YouTubeLinks.playlistId("https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG"))
+        assertEquals("OLAK5uy_abcdefghijk", YouTubeLinks.playlistId("https://music.youtube.com/playlist?list=OLAK5uy_abcdefghijk&si=x"))
+        assertNull(YouTubeLinks.playlistId("https://www.youtube.com/watch?v=WSh-6ITDPOQ&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG"))
+        assertNull(YouTubeLinks.playlistId("https://youtube.com.evil.test/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG"))
+        assertNull(YouTubeLinks.playlistId("lofi playlist"))
+    }
 }
