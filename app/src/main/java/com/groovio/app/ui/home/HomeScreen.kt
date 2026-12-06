@@ -131,6 +131,11 @@ fun HomeScreen(
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.foundation.Image(
+                    androidx.compose.ui.res.painterResource(com.groovio.app.R.drawable.groovio_mark),
+                    contentDescription = "Groovio",
+                    modifier = Modifier.padding(end = 10.dp).size(30.dp),
+                )
                 Text(greeting(), fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 androidx.compose.material3.IconButton(onClick = onOpenFiles) {
                     Icon(Icons.Default.FolderOpen, "Your music and downloads")

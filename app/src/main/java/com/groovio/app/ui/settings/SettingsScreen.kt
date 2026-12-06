@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -265,6 +266,19 @@ fun SettingsScreen(
                 settings.setExperimentalUpdates(it); onCheckUpdates()
             } }
             item { Section("About") }
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.foundation.Image(
+                        androidx.compose.ui.res.painterResource(com.groovio.app.R.drawable.groovio_mark),
+                        contentDescription = null, modifier = Modifier.size(48.dp),
+                    )
+                    Column(Modifier.padding(start = 14.dp)) {
+                        Text("Groovio", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text("Free music, your way", color = GroovioColors.TextMuted, fontSize = 13.sp)
+                    }
+                }
+            }
             item { Action("Groovio $versionName", updateMessage ?: "Check for updates", onCheckUpdates) }
             item {
                 Action("Source code", "GPL-3.0 · github.com/billyke2000s/Groovio") {

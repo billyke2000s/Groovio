@@ -95,7 +95,7 @@ class PlayerWidget : AppWidgetProvider() {
                     if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
                 setContentDescription(R.id.widget_play, if (playing) "Pause" else "Play")
                 if (art != null) setImageViewBitmap(R.id.widget_art, art)
-                else setImageViewResource(R.id.widget_art, R.mipmap.ic_launcher)
+                else setImageViewResource(R.id.widget_art, R.drawable.groovio_mark)
                 setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, 0,
                     Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
                 setOnClickPendingIntent(R.id.widget_play, action(context, ACTION_PLAY_PAUSE, 1))

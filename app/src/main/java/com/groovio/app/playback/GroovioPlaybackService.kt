@@ -248,6 +248,11 @@ class GroovioPlaybackService : MediaLibraryService() {
             this, 0, activityIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        // Groovio's own mark in the status bar instead of Media3's generic note.
+        setMediaNotificationProvider(
+            androidx.media3.session.DefaultMediaNotificationProvider.Builder(this).build()
+                .apply { setSmallIcon(com.groovio.app.R.drawable.ic_stat_groovio) }
+        )
         session = MediaLibrarySession.Builder(this, player, SessionCallback())
             .setSessionActivity(pendingIntent)
             .build()
