@@ -46,6 +46,16 @@ class UpdateCheckerTest {
         assertEquals("experimental-v0.1.80", UpdateChecker.newest(list, 71, experimental = true)?.version)
         assertNull(UpdateChecker.newest(list, 80, experimental = true))
     }
+
+    @Test fun `a higher stable build never prompts experimental users`() {
+        // Experimental 259 promoted to stable as 261: experimental users stay put.
+        val list = parse(release("v0.1.261"), release("experimental-v0.1.260"), release("experimental-v0.1.259"))
+        assertNull(UpdateChecker.newest(list, 260, experimental = true))
+        assertEquals("experimental-v0.1.260", UpdateChecker.newest(list, 259, experimental = true)?.version)
+        // Stable users get the stable build and never an experimental one.
+        assertEquals("v0.1.261", UpdateChecker.newest(list, 71)?.version)
+        assertNull(UpdateChecker.newest(parse(release("experimental-v0.1.300")), 261))
+    }
     @Test fun parsesWhatsNewForTheChosenRelease() {
         val entry = """{"tag_name":"experimental-v0.1.105","draft":false,"prerelease":true,
             "html_url":"https://github.com/x/r/releases/tag/experimental-v0.1.105",

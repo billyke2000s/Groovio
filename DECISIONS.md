@@ -62,3 +62,8 @@ The owner asked for the YouTube library (NewPipe Extractor) to update itself. Su
 ## 2026-12-06 — Owner requested the full fix round
 
 Owner asked for every item from the 6 December review (signing keys deferred): sleep timer in the service, audio cache, parallel search and Spotify matching, playlist duplicates kept, id-exact download status, offline search/Home fixes, spoken Library items open directly, Player/Queue song menu, sharing, play history in backups, smart playlists, home-screen widget, Android Auto browsing and an optional fade between songs (not an overlapping crossfade).
+
+## 2026-12-06 — Experimental v0.1.259 promoted to stable; update channels separated (owner decision)
+
+- The owner tested experimental v0.1.259 on their phone ("all working as far as I can see") and asked for it to become the public build. `docs/PHONE_PLAYBACK_APPROVAL.json` now records commit `76651dc`. Stable gets the experimental tree; `main`'s six unreleased commits are superseded (experimental already plays saved downloads through its data-source resolver; the Spotify match cache from #16 was never in a stable release).
+- The owner wants the stable build to carry the higher number. Build numbers stay shared across channels (Android needs ever-increasing version codes), so the updater now offers each user only their chosen channel: an experimental user is never prompted by a stable release, and a stable user never by an experimental one.

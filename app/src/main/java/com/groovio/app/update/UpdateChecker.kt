@@ -52,7 +52,13 @@ class UpdateChecker(
             return items.takeIf { it.isNotEmpty() }?.joinToString("\n") { "• $it" }
         }
 
-        /** The newest non-draft release above [currentBuild] that has an APK attached. */
+        /**
+         * The newest non-draft release above [currentBuild] that has an APK attached, from the
+         * chosen channel only: experimental users are offered experimental builds, stable users
+         * stable builds. A stable release with a higher number (e.g. a promoted experimental
+         * build) never prompts an experimental user. Build numbers are shared by both channels,
+         * so whichever channel is chosen, an offered update always installs over the current one.
+         */
         fun newest(releases: JsonArray, currentBuild: Int, experimental: Boolean = false): AvailableUpdate? =
             (0 until releases.size).asSequence()
                 .map { releases.getObject(it) }
@@ -60,7 +66,8 @@ class UpdateChecker(
                 .mapNotNull { r ->
                     val tag = r.getString("tag_name") ?: return@mapNotNull null
                     val experimentalTag = tag.startsWith("experimental-v")
-                    if (!experimental && (r.getBoolean("prerelease") || experimentalTag)) return@mapNotNull null
+                    val experimentalRelease = r.getBoolean("prerelease") || experimentalTag
+                    if (experimentalRelease != experimental) return@mapNotNull null
                     val build = buildNumber(if (experimentalTag) tag.removePrefix("experimental-") else tag)
                         ?: return@mapNotNull null
                     val assets = r.getArray("assets")
