@@ -26,6 +26,12 @@ class GroovioApplication : Application() {
     val effectStatus = MutableStateFlow<String?>(null)
     val playbackNotice = MutableStateFlow<String?>(null)
 
+    /** Enforced by the playback service so it works with the app closed. */
+    val sleepTimer = com.groovio.app.playback.SleepTimerController()
+
+    /** A followed show/book to open directly when its spoken feed is shown (Library shortcut). */
+    val spokenOpenRequest = MutableStateFlow<String?>(null)
+
     val spoken by lazy { com.groovio.app.spoken.SpokenStore(this) }
 
     val settings: GroovioSettings by lazy { GroovioSettings(this) }

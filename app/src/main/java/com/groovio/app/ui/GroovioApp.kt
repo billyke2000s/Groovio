@@ -168,6 +168,7 @@ fun GroovioApp(
     val downloaded by app.downloads.tracks.collectAsStateWithLifecycle()
     val notice by app.playbackNotice.collectAsStateWithLifecycle()
     val offline = !online || offlineOnly
+    val downloadedIds = remember(downloaded) { downloaded.mapTo(HashSet()) { it.mediaId } }
     LaunchedEffect(online, offlineOnly) { if (online && !offlineOnly) homeVm.loadDiscover() }
     val shared by app.sharedText.collectAsStateWithLifecycle()
     LaunchedEffect(shared) {
@@ -275,7 +276,7 @@ fun GroovioApp(
                             }
                         } else HomeScreen(
                             filter = homeFilter, onFilter = { homeFilter = it },
-                            recentCollections = recentCollections,
+                            recentCollections = if (offline) com.groovio.app.ui.home.OfflineHome.collections(recentCollections, downloadedIds) else recentCollections,
                             onOpenCollection = { openDetail(Detail.Collection(it)) },
                             onOpenMix = { mix ->
                                 openDetail(Detail.Collection(RecentCollection(
@@ -284,7 +285,7 @@ fun GroovioApp(
                                     mix.tracks.map(TrackMapping::fromOnline),
                                 )))
                             },
-                            recent = recent,
+                            recent = if (offline) com.groovio.app.ui.home.OfflineHome.tracks(recent, downloadedIds) else recent,
                             likedCount = liked.size,
                             playlists = playlists,
                             currentMediaId = state.currentMediaId,
@@ -305,7 +306,7 @@ fun GroovioApp(
                             onPlayChart = vm::playSpotify,
                             onDownloadChart = { vm.playSpotify(it, true) },
                             downloadsEnabled = downloadsEnabled,
-                            personalMixes = personalMixes, onSaveMix = homeVm::saveMix, mixNotice = mixNotice,
+                            personalMixes = if (offline) com.groovio.app.ui.home.OfflineHome.mixes(personalMixes, downloadedIds) else personalMixes, onSaveMix = homeVm::saveMix, mixNotice = mixNotice,
                             hiddenHomeCards = hiddenHomeCards,
                             onPlaylistLongPress = openCollectionMenu,
                             mix = if (offline) null else mix,
@@ -320,7 +321,7 @@ fun GroovioApp(
                         Tab.SEARCH, Tab.CREATE -> SearchScreen(
                             vm = searchVm,
                             currentMediaId = state.currentMediaId,
-                            onPlay = vm::playTracks,
+                            onPlay = vm::playTracks, onPlayStored = vm::playStored,
                             spotifyImport = spotifyImport,
                             onPlaySpotify = vm::playSpotify, onPlaySpotifyFrom = vm::playSpotifyFrom,
                             onDownload = { tracks, index -> vm.downloadOnline(tracks, index) },
@@ -402,7 +403,7 @@ fun GroovioApp(
             androidx.activity.compose.BackHandler { nav.popBackStack() }
             SearchScreen(
                 vm = searchVm, currentMediaId = state.currentMediaId,
-                onPlay = vm::playTracks, spotifyImport = spotifyImport,
+                onPlay = vm::playTracks, onPlayStored = vm::playStored, spotifyImport = spotifyImport,
                 onPlaySpotify = vm::playSpotify, onPlaySpotifyFrom = vm::playSpotifyFrom,
                 onDownload = { tracks, index -> vm.downloadOnline(tracks, index) },
                 onDownloadSpotify = { vm.playSpotify(it, true) },
@@ -445,6 +446,7 @@ fun GroovioApp(
                 sleepTimer = sleepTimer,
                 onSetSleepTimer = vm::setSleepTimer,
                 onSetSpeed = vm::setSpeed,
+                onMore = { vm.currentTrack()?.let(openMenu) },
             )
         }
         composable(Routes.LOCAL_FILES) {
@@ -493,6 +495,7 @@ fun GroovioApp(
                 onPlayAt = vm::playAt,
                 onRemoveAt = vm::removeAt,
                 onMove = vm::move,
+                onMoreAt = { index -> vm.trackAt(index)?.let(openMenu) },
             )
         }
     }

@@ -24,6 +24,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     val playlists: StateFlow<List<PlaylistSummary>> = library.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val onRepeat: StateFlow<List<TrackEntity>> = library.onRepeat()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val forgottenFavourites: StateFlow<List<TrackEntity>> = library.forgottenFavourites()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     fun playlistName(id: Long): Flow<String?> = library.playlistName(id)
     fun playlistItems(id: Long): Flow<List<PlaylistItem>> = library.playlistItems(id)
 

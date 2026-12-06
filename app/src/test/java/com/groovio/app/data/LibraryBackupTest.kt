@@ -33,6 +33,23 @@ class LibraryBackupTest {
             assertEquals("Song", LibraryBackup.parse(backup).tracks.single().title)
         } finally { db.close() }
     }
+    @Test fun playHistoryIsBackedUpAndNotDoubledOnRepeatRestore() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, LibraryDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val library = LibraryRepository(db.dao())
+            val song = TrackEntity("yt:hist123", "Played", "Artist", null)
+            library.recordPlay(song)
+            val backup = library.exportBackup()
+            assertEquals(1, LibraryBackup.parse(backup).history.size)
+            library.restoreBackup(backup); library.restoreBackup(backup)
+            assertEquals(1, LibraryBackup.parse(library.exportBackup()).history.size)
+        } finally { db.close() }
+    }
+    @Test fun olderBackupsWithoutHistoryStillParse() {
+        val j = JSONObject("""{"format":"groovio","version":1,"tracks":[],"likes":[],"playlists":[],"entries":[]}""")
+        assertTrue(LibraryBackup.parse(j.toString()).history.isEmpty())
+    }
     @Test fun invalidReferencesAreRejectedBeforeRestore() {
         val j = JSONObject("""{"format":"groovio","version":1,"tracks":[],"likes":[{"id":"yt:missing","at":1}],"playlists":[],"entries":[]}""")
         assertThrows(IllegalArgumentException::class.java) { LibraryBackup.parse(j.toString()) }

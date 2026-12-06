@@ -1,7 +1,8 @@
 package com.groovio.app.ui.player
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -50,6 +51,8 @@ fun QueueScreen(
     onPlayAt: (Int) -> Unit,
     onRemoveAt: (Int) -> Unit,
     onMove: (Int, Int) -> Unit,
+    /** Long-press a song: the full song menu (the drag handle keeps reordering). */
+    onMoreAt: (Int) -> Unit = {},
 ) {
     val current = state.queue.getOrNull(state.currentIndex)
     val upcoming = if (state.upcomingIndices.isNotEmpty()) state.upcomingIndices.mapNotNull { index -> state.queue.find { it.index == index } }
@@ -75,7 +78,7 @@ fun QueueScreen(
         LazyColumn(Modifier.fillMaxSize()) {
             if (current != null) {
                 item { Header("Now playing") }
-                item(key = "now") { QueueRow(current, isCurrent = true, onClick = {}, onRemove = null, handle = null) }
+                item(key = "now") { QueueRow(current, isCurrent = true, onClick = {}, onRemove = null, handle = null, onMore = { onMoreAt(current.index) }) }
             }
             if (upcoming.isNotEmpty()) item { Header(if (state.shuffle) "Next up · shuffled" else "Next up") }
             if (state.shuffle) item { Text("Turn shuffle off to drag songs into a fixed order.", color = GroovioColors.TextMuted,
@@ -92,6 +95,7 @@ fun QueueScreen(
                         entry, isCurrent = false,
                         onClick = { onPlayAt(entry.index) },
                         onRemove = { onRemoveAt(entry.index) },
+                        onMore = { onMoreAt(entry.index) },
                         handle = if (state.shuffle) null else Modifier.pointerInput(entry.index) {
                             detectDragGestures(
                                 onDragStart = { dragging = entry.index; dragY = 0f },
@@ -122,6 +126,7 @@ private fun Header(text: String) {
     Text(text, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 6.dp))
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QueueRow(
     entry: QueueEntry,
@@ -129,12 +134,18 @@ private fun QueueRow(
     onClick: () -> Unit,
     onRemove: (() -> Unit)?,
     handle: Modifier?,
+    onMore: () -> Unit = {},
 ) {
     Row(
         Modifier
             .fillMaxWidth()
             .background(GroovioColors.Background)
-            .clickable(enabled = !isCurrent, onClickLabel = "Play ${entry.title}", onClick = onClick)
+            .combinedClickable(
+                onClickLabel = if (isCurrent) null else "Play ${entry.title}",
+                onLongClickLabel = "More options for ${entry.title}",
+                onLongClick = onMore,
+                onClick = { if (!isCurrent) onClick() },
+            )
             .padding(start = 20.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

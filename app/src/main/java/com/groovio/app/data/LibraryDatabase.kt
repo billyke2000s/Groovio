@@ -137,6 +137,26 @@ abstract class LibraryDao {
     )
     abstract fun recent(limit: Int): Flow<List<TrackEntity>>
 
+    /** Smart playlist "On repeat": most played since [since], at least twice. */
+    @Query(
+        """SELECT t.* FROM tracks t
+           JOIN (SELECT mediaId, COUNT(*) AS plays, MAX(playedAt) AS last FROM history
+                 WHERE playedAt >= :since GROUP BY mediaId) h ON h.mediaId = t.mediaId
+           WHERE h.plays >= 2
+           ORDER BY h.plays DESC, h.last DESC LIMIT :limit"""
+    )
+    abstract fun mostPlayed(since: Long, limit: Int): Flow<List<TrackEntity>>
+
+    /** Smart playlist "Forgotten favourites": liked, but not played since [before]. */
+    @Query(
+        """SELECT t.* FROM favourites f JOIN tracks t ON t.mediaId = f.mediaId
+           LEFT JOIN (SELECT mediaId, MAX(playedAt) AS last FROM history GROUP BY mediaId) h
+             ON h.mediaId = f.mediaId
+           WHERE h.last IS NULL OR h.last < :before
+           ORDER BY COALESCE(h.last, 0) ASC, f.addedAt DESC LIMIT :limit"""
+    )
+    abstract fun forgottenFavourites(before: Long, limit: Int): Flow<List<TrackEntity>>
+
     @Query("DELETE FROM history")
     abstract suspend fun clearHistory()
 
@@ -208,12 +228,21 @@ abstract class LibraryDao {
     /** Merge a validated backup atomically; existing playlists and likes remain. */
     @Transaction
     open suspend fun restoreBackup(tracks: List<TrackEntity>, likes: List<FavouriteEntity>,
-        playlists: List<PlaylistEntity>, entries: List<PlaylistTrackEntity>) {
+        playlists: List<PlaylistEntity>, entries: List<PlaylistTrackEntity>,
+        history: List<HistoryEntity> = emptyList()) {
         upsertTracks(tracks)
+        // Restoring the same backup twice must not double the play counts.
+        history.forEach { restoreHistory(it.mediaId, it.playedAt) }
         likes.forEach { restoreFavourite(it) }
         val ids = playlists.associate { p -> p.id to insertPlaylist(p.copy(id = 0)) }
         entries.forEach { e -> insertPlaylistTrack(e.copy(playlistId = ids.getValue(e.playlistId))) }
     }
+
+    @Query("SELECT * FROM history ORDER BY playedAt")
+    protected abstract suspend fun allHistory(): List<HistoryEntity>
+
+    @Query("INSERT INTO history (mediaId, playedAt) SELECT :mediaId, :playedAt WHERE NOT EXISTS (SELECT 1 FROM history WHERE mediaId = :mediaId AND playedAt = :playedAt)")
+    protected abstract suspend fun restoreHistory(mediaId: String, playedAt: Long)
 
     @Transaction
     open suspend fun exportBackup(): String = org.json.JSONObject().apply {
@@ -225,6 +254,8 @@ abstract class LibraryDao {
             .put("id", p.id).put("name", p.name).put("at", p.createdAt)) } })
         put("entries", org.json.JSONArray().apply { allPlaylistTracks().forEach { e -> put(org.json.JSONObject()
             .put("playlist", e.playlistId).put("position", e.position).put("id", e.mediaId)) } })
+        put("history", org.json.JSONArray().apply { allHistory().forEach { h -> put(org.json.JSONObject()
+            .put("id", h.mediaId).put("at", h.playedAt)) } })
     }.toString()
 
     // Saved queue

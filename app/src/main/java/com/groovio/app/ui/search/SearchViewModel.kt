@@ -13,6 +13,7 @@ import com.groovio.app.online.SpotifyLinks
 import com.groovio.app.online.YouTubeErrors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +33,8 @@ data class SearchState(
     val results: List<OnlineTrack> = emptyList(),
     val albums: List<OnlineAlbum> = emptyList(),
     val playlists: List<OnlineAlbum> = emptyList(),
+    /** Offline: matching music imported onto this phone (Music/Groovio). */
+    val phone: List<com.groovio.app.data.TrackEntity> = emptyList(),
     /** Set when the query is a Spotify link that was read successfully. */
     val spotify: SpotifyCollection? = null,
     val error: String? = null,
@@ -66,9 +69,18 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = _state.value.copy(query = q, loading = true, error = null)
                 val app = getApplication<GroovioApplication>()
                 if (!app.connectivity.online.value || app.settings.offlineOnly.value) {
-                    val tracks = app.downloads.tracks.value.filter { (it.title + " " + it.artist.orEmpty()).contains(q, true) }
+                    val saved = app.downloads.tracks.value
+                    val tracks = saved.filter { (it.title + " " + it.artist.orEmpty()).contains(q, true) }
                         .map { OnlineTrack(it.mediaId.removePrefix("yt:"), it.title, it.artist, null, it.artworkUri) }
-                    _state.value = SearchState(query = q, results = tracks)
+                    // Music copied/imported onto the phone too, not only Groovio downloads.
+                    val phone = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val music = app.downloads.publicMusic
+                            val copies = music.publishedCopyUris(saved)
+                            music.tracks().filter { it.mediaId !in copies && (it.title + " " + it.artist.orEmpty()).contains(q, true) }
+                        }.getOrDefault(emptyList())
+                    }
+                    _state.value = SearchState(query = q, results = tracks, phone = phone)
                     return@collectLatest
                 }
                 val link = SpotifyLinks.findLink(q)
@@ -85,15 +97,18 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
                         val track = withContext(Dispatchers.IO) { youtube.trackById(youtubeId) }
                         SearchState(query = q, results = listOf(track))
                     } else {
-                        val results = withContext(Dispatchers.IO) { youtube.searchSongs(q) }
-                        // Albums are a bonus row; a failure there shouldn't hide the songs.
-                        val albums = withContext(Dispatchers.IO) {
-                            runCatching { youtube.searchAlbums(q).take(8) }.getOrDefault(emptyList())
+                        // All three run at once (they used to run one after another).
+                        // Albums and playlists are bonus rows; their failure doesn't hide songs.
+                        kotlinx.coroutines.coroutineScope {
+                            val albums = async(Dispatchers.IO) {
+                                runCatching { youtube.searchAlbums(q).take(8) }.getOrDefault(emptyList())
+                            }
+                            val playlists = async(Dispatchers.IO) {
+                                runCatching { youtube.searchPlaylists(q).take(8) }.getOrDefault(emptyList())
+                            }
+                            val results = withContext(Dispatchers.IO) { youtube.searchSongs(q) }
+                            SearchState(query = q, results = results, albums = albums.await(), playlists = playlists.await())
                         }
-                        val playlists = withContext(Dispatchers.IO) {
-                            runCatching { youtube.searchPlaylists(q).take(8) }.getOrDefault(emptyList())
-                        }
-                        SearchState(query = q, results = results, albums = albums, playlists = playlists)
                     }
                 } catch (e: CancellationException) {
                     throw e

@@ -23,6 +23,12 @@ class LibraryRepository(
     val playlists: Flow<List<PlaylistSummary>> = dao.playlists()
 
     fun recent(limit: Int = 50): Flow<List<TrackEntity>> = dao.recent(limit)
+
+    /** Automatic playlists from listening history and likes. */
+    fun onRepeat(days: Int = 30, limit: Int = 50): Flow<List<TrackEntity>> =
+        dao.mostPlayed(clock() - days * DAY_MS, limit)
+    fun forgottenFavourites(days: Int = 30, limit: Int = 50): Flow<List<TrackEntity>> =
+        dao.forgottenFavourites(clock() - days * DAY_MS, limit)
     fun isFavourite(mediaId: String): Flow<Boolean> = dao.isFavourite(mediaId)
     fun playlistName(id: Long): Flow<String?> = dao.playlistName(id)
     fun playlistItems(id: Long): Flow<List<PlaylistItem>> = dao.playlistItems(id)
@@ -38,7 +44,7 @@ class LibraryRepository(
     suspend fun exportBackup(): String = dao.exportBackup()
     suspend fun restoreBackup(text: String) {
         val data = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { LibraryBackup.parse(text) }
-        dao.restoreBackup(data.tracks, data.likes, data.playlists, data.entries)
+        dao.restoreBackup(data.tracks, data.likes, data.playlists, data.entries, data.history)
     }
 
     suspend fun clearHistory() = dao.clearHistory()
@@ -75,3 +81,5 @@ class LibraryRepository(
         )
     }
 }
+
+private const val DAY_MS = 24L * 60 * 60 * 1000

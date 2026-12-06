@@ -43,7 +43,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
@@ -58,10 +60,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private val library = (app as GroovioApplication).library
 
-    private val _sleep = MutableStateFlow<SleepTimer?>(null)
-    /** Active sleep timer, if any. */
-    val sleepTimer: StateFlow<SleepTimer?> = _sleep.asStateFlow()
-    private var sleepJob: Job? = null
+    /** Active sleep timer, if any (enforced by the playback service). */
+    val sleepTimer: StateFlow<SleepTimer?> = (app as GroovioApplication).sleepTimer.state
     private val spotify: SpotifyImporter = (app as GroovioApplication).spotify
 
     private var importJob: Job? = null
@@ -85,14 +85,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = refresh(player)
-
-        // Sleep timer "end of track": pause as soon as the next song starts.
-        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            if (_sleep.value?.endOfTrack == true && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
-                controller?.pause()
-                _sleep.value = null
-            }
-        }
     }
 
     init {
@@ -197,23 +189,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun trackAt(index: Int): TrackEntity? = controller?.takeIf { index in 0 until it.mediaItemCount }
+        ?.getMediaItemAt(index)?.let(TrackMapping::fromMediaItem)
+
     /** null = off, 0 = end of this song, otherwise minutes. */
-    fun setSleepTimer(minutes: Int?) {
-        sleepJob?.cancel()
-        when {
-            minutes == null -> _sleep.value = null
-            minutes == 0 -> _sleep.value = SleepTimer(endsAtMs = null, endOfTrack = true)
-            else -> {
-                val ms = minutes * 60_000L
-                _sleep.value = SleepTimer(endsAtMs = System.currentTimeMillis() + ms, endOfTrack = false)
-                sleepJob = viewModelScope.launch {
-                    delay(ms)
-                    controller?.pause()
-                    _sleep.value = null
-                }
-            }
-        }
-    }
+    fun setSleepTimer(minutes: Int?) = getApplication<GroovioApplication>().sleepTimer.set(minutes)
 
     fun setSpeed(speed: Float) {
         getApplication<GroovioApplication>().settings.setSpokenSpeed(speed)
@@ -247,7 +227,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (index in 0 until c.mediaItemCount) c.removeMediaItem(index)
     }
 
-    private fun currentTrack(): TrackEntity? =
+    /** The playing song as a library entry (also used by the song menu). */
+    fun currentTrack(): TrackEntity? =
         controller?.currentMediaItem?.let(TrackMapping::fromMediaItem)
 
     fun toggleFavourite() {
@@ -285,7 +266,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun addCollectionToPlaylist(playlistId: Long, tracks: List<TrackEntity>) {
         if (tracks.isEmpty()) return
         viewModelScope.launch {
-            tracks.distinctBy { it.mediaId }.forEach { library.addToPlaylist(playlistId, it) }
+            // Keep deliberate repeats: playlists allow the same song more than once.
+            tracks.forEach { library.addToPlaylist(playlistId, it) }
         }
     }
 
@@ -293,7 +275,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (name.isBlank() || tracks.isEmpty()) return
         viewModelScope.launch {
             val id = library.createPlaylist(name.trim())
-            tracks.distinctBy { it.mediaId }.forEach { library.addToPlaylist(id, it) }
+            tracks.forEach { library.addToPlaylist(id, it) }
         }
     }
 
@@ -356,15 +338,25 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             // Songs before the tapped one go in front of it, in playlist order.
             var insertedBefore = 0
             var startedAt = start
-            for (position in PlaybackText.startOrder(total, start)) {
+            val order = PlaybackText.startOrder(total, start)
+            // Match several songs at once (each is a YouTube search), but add them to the
+            // queue strictly in order. Permits are handed out in queue order.
+            val gate = kotlinx.coroutines.sync.Semaphore(SPOTIFY_PARALLEL_MATCHES)
+            val pending = order.associateWith { position ->
+                async(Dispatchers.IO) {
+                    gate.withPermit { runCatching { spotify.match(collection.tracks[position]) }.getOrNull() }
+                }
+            }
+            for (position in order) {
                 val track = collection.tracks[position]
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val app = getApplication<GroovioApplication>()
                 if (app.settings.offlineOnly.value) {
+                    pending.values.forEach { it.cancel() }
                     missed += total - found - missed
                     break
                 }
-                val match = withContext(Dispatchers.IO) { runCatching { spotify.match(track) }.getOrNull() }
+                val match = pending.getValue(position).await()
                 val c = controller ?: break
                 if (match == null) {
                     missed++
@@ -388,6 +380,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 _import.value = SpotifyImportProgress(collection.name, found, missed, total, done = false)
             }
+            pending.values.forEach { it.cancel() } // e.g. the player went away mid-import
             rememberImport()
             _import.value = SpotifyImportProgress(collection.name, found, missed, total, done = true)
         }
@@ -498,3 +491,6 @@ data class SpotifyImportProgress(
 )
 
 data class SleepTimer(val endsAtMs: Long?, val endOfTrack: Boolean)
+
+/** YouTube searches run at once while matching a pasted Spotify collection. */
+private const val SPOTIFY_PARALLEL_MATCHES = 4

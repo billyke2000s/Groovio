@@ -3,7 +3,9 @@ package com.groovio.app.data
 import org.json.JSONObject
 
 data class LibraryBackup(val tracks: List<TrackEntity>, val likes: List<FavouriteEntity>,
-    val playlists: List<PlaylistEntity>, val entries: List<PlaylistTrackEntity>) {
+    val playlists: List<PlaylistEntity>, val entries: List<PlaylistTrackEntity>,
+    /** Individual plays; optional, so backups made before it was added still restore. */
+    val history: List<HistoryEntity> = emptyList()) {
     companion object {
         /** Validate the entire file before any database writes. Paths/stream URLs are never imported. */
         fun parse(text: String): LibraryBackup {
@@ -31,7 +33,13 @@ data class LibraryBackup(val tracks: List<TrackEntity>, val likes: List<Favourit
             require(likes.all { it.mediaId in trackIds })
             require(entries.all { it.playlistId in ids && it.mediaId in trackIds && it.position >= 0 })
             require(entries.distinctBy { it.playlistId to it.position }.size == entries.size)
-            return LibraryBackup(tracks, likes, playlists, entries)
+            val history = j.optJSONArray("history")?.let { a ->
+                require(a.length() <= 200_000) { "Too many entries" }
+                (0 until a.length()).map { a.getJSONObject(it) }
+                    .map { HistoryEntity(mediaId = it.getString("id"), playedAt = it.getLong("at")) }
+            }.orEmpty()
+            require(history.all { it.mediaId in trackIds && it.playedAt > 0 })
+            return LibraryBackup(tracks, likes, playlists, entries, history)
         }
     }
 }

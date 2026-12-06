@@ -98,6 +98,7 @@ fun SettingsScreen(
     val prepareNext by settings.prepareNext.collectAsStateWithLifecycle()
     val normalise by settings.normalise.collectAsStateWithLifecycle()
     val skipFailed by settings.skipFailed.collectAsStateWithLifecycle()
+    val fadeSongs by settings.fadeSongs.collectAsStateWithLifecycle()
     val wifiOnly by settings.wifiOnly.collectAsStateWithLifecycle()
     val offlineOnly by settings.offlineOnly.collectAsStateWithLifecycle()
     val landscapeVideoMode by settings.landscapeVideoMode.collectAsStateWithLifecycle()
@@ -188,6 +189,7 @@ fun SettingsScreen(
             item { Toggle("Prepare next song", "Resolve the next stream early; off in Data saver. Gapless depends on the source and device.", prepareNext, settings::setPrepareNext) }
             item { Toggle("Volume normalisation", "Gentle loudness reduction; quiet recordings aren't boosted. Requires supported Android 9+ audio effects.", normalise, settings::setNormalise) }
             effectStatus?.let { item { Text(it, modifier = Modifier.padding(20.dp)) } }
+            item { Toggle("Fade between songs", "Fades each song out and the next one in over 3 seconds. Not an overlapping crossfade.", fadeSongs, settings::setFadeSongs) }
             item { Toggle("Skip unavailable tracks", "Skip at most three unavailable songs; network errors remain visible", skipFailed, settings::setSkipFailed) }
 
             item { Action("Sleep timer", "Stop playback after a while or at the end of a song") { showSleep = true } }
@@ -234,6 +236,14 @@ fun SettingsScreen(
             item {
                 Action("Clear listening history", "Empties Recently played and Home recommendations") {
                     confirmClearHistory = true
+                }
+            }
+            item {
+                Action("Clear audio cache", "Recently streamed songs kept so replays use less data (up to ${com.groovio.app.playback.AudioCache.MAX_BYTES / (1024 * 1024)} MB). Downloads are separate.") {
+                    scope.launch {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.groovio.app.playback.AudioCache.clear(context) }
+                        note = "Audio cache cleared"
+                    }
                 }
             }
             item {

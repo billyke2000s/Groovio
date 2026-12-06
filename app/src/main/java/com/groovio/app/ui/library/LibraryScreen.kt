@@ -43,6 +43,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import com.groovio.app.data.TrackEntity
+import com.groovio.app.data.TrackMapping
 import com.groovio.app.ui.motion.groovioCombinedClickable
 import com.groovio.app.ui.theme.GroovioColors
 
@@ -159,6 +162,21 @@ private fun LibraryRoot(
         icon = Icons.Default.Favorite, onOpen = { onViewChange(LibraryView.LIKED) },
         onLongPress = { onLongPressCollection(com.groovio.app.data.RecentCollection(
             "liked", "Liked songs", "Playlist", liked.firstOrNull()?.artworkUri, liked)) })
+    // Smart playlists: built automatically from plays and likes; shown once they have songs.
+    val onRepeat by vm.onRepeat.collectAsStateWithLifecycle()
+    val forgotten by vm.forgottenFavourites.collectAsStateWithLifecycle()
+    val smartEntries = listOfNotNull(
+        onRepeat.takeIf { it.isNotEmpty() }?.let { songs ->
+            val c = com.groovio.app.data.RecentCollection("smart:on-repeat", "On repeat", "Playlist", songs.first().artworkUri, songs)
+            LibraryEntry(c.id, c.title, "Smart playlist · your most played this month", c.artworkUri,
+                Icons.Default.Repeat, onOpen = { onOpenCollection(c) }, onLongPress = { onLongPressCollection(c) })
+        },
+        forgotten.takeIf { it.isNotEmpty() }?.let { songs ->
+            val c = com.groovio.app.data.RecentCollection("smart:forgotten", "Forgotten favourites", "Playlist", songs.first().artworkUri, songs)
+            LibraryEntry(c.id, c.title, "Smart playlist · liked songs you haven't played lately", c.artworkUri,
+                Icons.Default.History, onOpen = { onOpenCollection(c) }, onLongPress = { onLongPressCollection(c) })
+        },
+    )
     val filesEntry = LibraryEntry("local-files", "Your music", "Downloaded songs and music on this phone",
         icon = Icons.Default.FolderOpen, onOpen = onOpenFiles)
     val collectionEntries = recentCollections.map { collection ->
@@ -176,17 +194,17 @@ private fun LibraryRoot(
     }
     val podcastEntries = followed.filter { it.kind == "Podcasts" }.map { c ->
         LibraryEntry("podcast:${c.album.url}", c.album.title, "Podcast · Following",
-            c.album.thumbnailUrl, Icons.Default.Headphones, { onOpenSpoken("Podcasts") })
+            c.album.thumbnailUrl, Icons.Default.Headphones, { app.spokenOpenRequest.value = c.album.url; onOpenSpoken("Podcasts") })
     } + savedSpoken.filter { it.kind == "Podcasts" }.map { item ->
         LibraryEntry("episode:${item.track.id}", item.track.title, "Saved episode",
-            item.track.thumbnailUrl, Icons.Default.Headphones, { onOpenSpoken("Podcasts") })
+            item.track.thumbnailUrl, Icons.Default.Headphones, { onPlay(listOf(TrackMapping.fromOnline(item.track)), 0) })
     }
     val audiobookEntries = followed.filter { it.kind == "Audiobooks" }.map { c ->
         LibraryEntry("book:${c.album.url}", c.album.title, "Saved audiobook",
-            c.album.thumbnailUrl, Icons.Default.MenuBook, { onOpenSpoken("Audiobooks") })
+            c.album.thumbnailUrl, Icons.Default.MenuBook, { app.spokenOpenRequest.value = c.album.url; onOpenSpoken("Audiobooks") })
     } + savedSpoken.filter { it.kind == "Audiobooks" }.map { item ->
         LibraryEntry("recording:${item.track.id}", item.track.title, "Saved recording",
-            item.track.thumbnailUrl, Icons.Default.MenuBook, { onOpenSpoken("Audiobooks") })
+            item.track.thumbnailUrl, Icons.Default.MenuBook, { onPlay(listOf(TrackMapping.fromOnline(item.track)), 0) })
     }
     val artistEntries = (liked + recent).mapNotNull { it.artist?.takeIf(String::isNotBlank) }
         .distinct().map { name ->
@@ -196,13 +214,14 @@ private fun LibraryRoot(
     val allEntries = buildList {
         add(likedEntry)
         add(filesEntry)
+        addAll(smartEntries)
         addAll(collectionEntries)
         addAll(playlistEntries.filterNot { p -> recentCollections.any { c -> c.playlistId != null && p.key == "playlist:${c.playlistId}" } })
         addAll(podcastEntries.filter { it.key.startsWith("podcast:") })
         addAll(audiobookEntries.filter { it.key.startsWith("book:") })
     }.distinctBy { it.key }
     val displayed = when (filter) {
-        FILTER_PLAYLISTS -> listOf(likedEntry) + playlistEntries
+        FILTER_PLAYLISTS -> listOf(likedEntry) + smartEntries + playlistEntries
         FILTER_PODCASTS -> podcastEntries
         FILTER_ALBUMS -> collectionEntries.filter { entry ->
             recentCollections.any { c -> entry.key == "recent:${c.id}" && c.kind == "Album" }

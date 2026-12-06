@@ -28,4 +28,16 @@ class YourMusicStatusTest {
         assertFalse(downloadJobAlreadySaved(
             setOf("audio-download"), setOf("yt:available"), listOf("Available")))
     }
+
+    @Test fun aDifferentSongWithTheSameTitleDoesNotHideAFailedIdJob() {
+        assertFalse(downloadJobAlreadySaved(
+            setOf("audio-download", "yt:wanted", "title:Intro"),
+            setOf("yt:someOtherIntro"), listOf("Intro")))
+    }
+
+    @Test fun spotifyMatchJobsAlsoNeedTheArtistWhenTagged() {
+        val tags = setOf("audio-download", "title:Intro", "artist:The xx")
+        assertTrue(downloadJobAlreadySaved(tags, emptySet(), listOf("Intro"), listOf("The xx")))
+        assertFalse(downloadJobAlreadySaved(tags, emptySet(), listOf("Intro"), listOf("M83")))
+    }
 }

@@ -300,12 +300,7 @@ class YouTubeMusic(
     }
 
     private fun resolvedFromNewPipe(url: String, codec: String?, bitrate: Int): ResolvedAudio {
-        val userAgent = when {
-            YoutubeParsingHelper.isVisionOsStreamingUrl(url) -> YoutubeParsingHelper.getVisionOsUserAgent(null)
-            YoutubeParsingHelper.isAndroidStreamingUrl(url) -> YoutubeParsingHelper.getAndroidUserAgent(null)
-            YoutubeParsingHelper.isIosStreamingUrl(url) -> YoutubeParsingHelper.getIosUserAgent(null)
-            else -> NewPipeDownloader.USER_AGENT
-        }
+        val userAgent = (com.groovio.app.online.StreamUserAgents.forNewPipeUrl(url) ?: NewPipeDownloader.USER_AGENT)
         return ResolvedAudio(url, codec, bitrate, mapOf("User-Agent" to userAgent), clock())
     }
 
@@ -337,12 +332,7 @@ class YouTubeMusic(
         }) else null
         val streamUrl = chosen?.url ?: muxed?.url ?: throw NoPlayableAudioException(videoId)
         // Each YouTube client's stream URLs expect that client's user agent.
-        val userAgent = when {
-            YoutubeParsingHelper.isVisionOsStreamingUrl(streamUrl) -> YoutubeParsingHelper.getVisionOsUserAgent(null)
-            YoutubeParsingHelper.isAndroidStreamingUrl(streamUrl) -> YoutubeParsingHelper.getAndroidUserAgent(null)
-            YoutubeParsingHelper.isIosStreamingUrl(streamUrl) -> YoutubeParsingHelper.getIosUserAgent(null)
-            else -> null
-        }
+        val userAgent = com.groovio.app.online.StreamUserAgents.forNewPipeUrl(streamUrl)
         val headers = userAgent?.let { mapOf("User-Agent" to it) } ?: emptyMap()
         // A muxed stream's actual audio codec is measured by Media3, not guessed.
         return ResolvedAudio(streamUrl, chosen?.codec, chosen?.bitrate ?: 0, headers, clock())

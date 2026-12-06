@@ -19,7 +19,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.LibraryParams
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
+import androidx.media3.session.SessionError
+import com.google.common.collect.ImmutableList
+import kotlinx.coroutines.flow.first
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -34,12 +40,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-class GroovioPlaybackService : MediaSessionService() {
-    private var session: MediaSession? = null
+/** A media *library* service, so Android Auto and other browsers can open Groovio's music. */
+class GroovioPlaybackService : MediaLibraryService() {
+    private var session: MediaLibrarySession? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var app: GroovioApplication
     private val library: LibraryRepository get() = app.library
@@ -86,9 +94,15 @@ class GroovioPlaybackService : MediaSessionService() {
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
+        // Streamed (http) audio goes through a size-limited cache so replays and seeking
+        // back don't download again. Local files bypass it (DefaultDataSource routes them).
+        val cached = androidx.media3.datasource.cache.CacheDataSource.Factory()
+            .setCache(AudioCache.get(this))
+            .setUpstreamDataSourceFactory(http)
+            .setFlags(androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         // groovio://youtube/<id> is turned into the real stream URL on the loader
         // thread (never the main thread) right before data is read.
-        val dataSource = ResolvingDataSource.Factory(DefaultDataSource.Factory(this, http)) { spec ->
+        val dataSource = ResolvingDataSource.Factory(DefaultDataSource.Factory(this, cached)) { spec ->
             val id = OnlineMedia.youtubeId(spec.uri.toString()) ?: return@Factory spec
             app.downloads.localFile("yt:$id")?.let { local ->
                 return@Factory spec.withUri(Uri.fromFile(local))
@@ -102,6 +116,8 @@ class GroovioPlaybackService : MediaSessionService() {
             spec.buildUpon()
                 .setUri(Uri.parse(audio.url))
                 .setHttpRequestHeaders(spec.httpRequestHeaders + audio.headers)
+                // Stable key per video+format; null falls back to the (signed) URL.
+                .setKey(AudioCache.key(id, audio.url))
                 .build()
         }
 
@@ -147,6 +163,8 @@ class GroovioPlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // Sleep timer "end of this song": stop as the next one starts.
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && app.sleepTimer.consumeEndOfTrack()) player.pause()
                 nextPreparation?.cancel(); preparedNextId = null
                 recovery.transition()
                 player.setPlaybackSpeed(if (mediaItem?.mediaId?.let(app.spoken::contains) == true) app.settings.spokenSpeed.value else 1f)
@@ -160,6 +178,12 @@ class GroovioPlaybackService : MediaSessionService() {
             }
 
             override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                    val md = player.mediaMetadata
+                    com.groovio.app.widget.PlayerWidget.update(this@GroovioPlaybackService,
+                        md.title?.toString(), (md.artist ?: md.albumArtist)?.toString(), player.isPlaying, md.artworkData)
+                }
                 if (player.isPlaying) recovery.started()
                 recordPlayIfStarted(player)
                 prepareNext(player)
@@ -224,13 +248,33 @@ class GroovioPlaybackService : MediaSessionService() {
             this, 0, activityIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        session = MediaSession.Builder(this, player)
+        session = MediaLibrarySession.Builder(this, player, SessionCallback())
             .setSessionActivity(pendingIntent)
-            .setCallback(SessionCallback())
             .build()
 
         restoreQueue(player)
+        // Timed sleep: the service owns it, so it still stops music with the app closed.
+        scope.launch {
+            app.sleepTimer.state.collectLatest { timer ->
+                if (timer?.endsAtMs == null) return@collectLatest
+                delay(app.sleepTimer.remainingMs() ?: return@collectLatest)
+                player.pause()
+                app.sleepTimer.clear()
+            }
+        }
         scope.launch { library.trimHistory() }
+        // Optional fade between songs (off by default). Music only: spoken audio is never faded.
+        scope.launch {
+            app.settings.fadeSongs.collectLatest { on ->
+                if (!on) { player.volume = 1f; return@collectLatest }
+                while (true) {
+                    val spoken = player.currentMediaItem?.mediaId?.let(app.spoken::contains) == true
+                    player.volume = if (!player.isPlaying || spoken) 1f else SongFade.volume(
+                        player.currentPosition, player.duration.takeIf { it != C.TIME_UNSET && it > 0 })
+                    delay(if (player.isPlaying) 100 else 500)
+                }
+            }
+        }
         scope.launch {
             while (true) {
                 delay(5_000)
@@ -323,7 +367,100 @@ class GroovioPlaybackService : MediaSessionService() {
         }
     }
 
-    private inner class SessionCallback : MediaSession.Callback {
+    /** The last list a browser (e.g. Android Auto) opened, so tapping a song plays the list from it. */
+    @Volatile private var lastBrowsed: List<MediaItem> = emptyList()
+
+    private suspend fun children(parentId: String): List<MediaItem>? = when (parentId) {
+        AutoBrowseTree.ROOT -> AutoBrowseTree.topLevel()
+        AutoBrowseTree.LIKED -> library.favourites.first().map(AutoBrowseTree::song)
+        AutoBrowseTree.RECENT -> library.recent(50).first().map(AutoBrowseTree::song)
+        AutoBrowseTree.DOWNLOADS -> app.downloads.tracks.value.map(AutoBrowseTree::song)
+        AutoBrowseTree.PLAYLISTS -> library.playlists.first().map { AutoBrowseTree.playlist(it.id, it.name, it.artworkUri) }
+        else -> AutoBrowseTree.playlistId(parentId)?.let { id ->
+            library.playlistItems(id).first().map { AutoBrowseTree.song(it.track) }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private inner class SessionCallback : MediaLibrarySession.Callback {
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<MediaItem>> =
+            Futures.immediateFuture(LibraryResult.ofItem(AutoBrowseTree.root(), params))
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val result = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+            scope.launch {
+                val items = runCatching { children(parentId) }.getOrNull()
+                if (items == null) {
+                    result.set(LibraryResult.ofError(SessionError.ERROR_BAD_VALUE))
+                } else {
+                    if (items.any { it.mediaMetadata.isPlayable == true && it.mediaMetadata.isBrowsable != true }) lastBrowsed = items
+                    result.set(LibraryResult.ofItemList(ImmutableList.copyOf(AutoBrowseTree.page(items, page, pageSize)), params))
+                }
+            }
+            return result
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val known = (AutoBrowseTree.topLevel() + lastBrowsed).firstOrNull { it.mediaId == mediaId }
+            return Futures.immediateFuture(
+                if (known != null) LibraryResult.ofItem(known, null) else LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+            )
+        }
+
+        // A browser plays one tapped song or a whole folder: expand it into a queue.
+        @OptIn(UnstableApi::class)
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
+        ): ListenableFuture<MediaItemsWithStartPosition> {
+            // Groovio's own screens already send the full queue; only expand for other apps.
+            val single = mediaItems.singleOrNull()?.takeIf { controller.packageName != packageName }
+            if (single == null) {
+                return Futures.immediateFuture(MediaItemsWithStartPosition(
+                    mediaItems.map(TrackMapping::withUri), startIndex, startPositionMs))
+            }
+            val result = SettableFuture.create<MediaItemsWithStartPosition>()
+            scope.launch {
+                // Voice: "play <song> on Groovio" arrives as a search query, not an id.
+                single.requestMetadata.searchQuery?.takeIf { it.isNotBlank() && single.mediaId.isBlank() }?.let { query ->
+                    val found = runCatching {
+                        withContext(Dispatchers.IO) { app.youtube.searchSongs(query).take(20) }
+                    }.getOrDefault(emptyList())
+                    if (found.isNotEmpty()) {
+                        result.set(MediaItemsWithStartPosition(found.map(OnlineMedia::mediaItem), 0, 0))
+                        return@launch
+                    }
+                }
+                val folder = runCatching { children(single.mediaId) }.getOrNull()
+                    ?.filter { it.mediaMetadata.isBrowsable != true }
+                val browsedIndex = lastBrowsed.indexOfFirst { it.mediaId == single.mediaId }
+                result.set(when {
+                    !folder.isNullOrEmpty() -> MediaItemsWithStartPosition(folder.map(TrackMapping::withUri), 0, 0)
+                    browsedIndex >= 0 -> MediaItemsWithStartPosition(lastBrowsed.map(TrackMapping::withUri), browsedIndex, startPositionMs)
+                    else -> MediaItemsWithStartPosition(listOf(TrackMapping.withUri(single)), 0, startPositionMs)
+                })
+            }
+            return result
+        }
+
         // Bluetooth, car and other controllers send items without URIs; rebuild them.
         override fun onAddMediaItems(
             mediaSession: MediaSession,
@@ -351,10 +488,11 @@ class GroovioPlaybackService : MediaSessionService() {
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     @OptIn(UnstableApi::class)
     override fun onDestroy() {
+        app.sleepTimer.clear()
         session?.player?.let { p ->
             sendBroadcast(
                 Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)

@@ -81,9 +81,10 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     // Online: on-device YouTube Music search and stream extraction (GPL-3.0).
-    // v0.26.5, as in NewPipe 0.29.1. v0.27.0 (NewPipe 0.29.2) gets "confirm you're not a bot"
-    // on every video: see DECISIONS.md and .github/extractor-blocklist.
-    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.26.5")
+    // Kept current by the daily "Follow NewPipe Extractor" workflow (see DECISIONS.md).
+    // Groovio's own InnertubeAudio clients resolve music first; NewPipe is search, metadata,
+    // signature descrambling and the fallback. Versions in .github/extractor-blocklist are skipped.
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
     // JSON parser NewPipe already ships; pinned to the same commit to avoid duplicates.
     implementation("com.github.TeamNewPipe:nanojson:e9d656ddb49a412a5a0a5d5ef20ca7ef09549996")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

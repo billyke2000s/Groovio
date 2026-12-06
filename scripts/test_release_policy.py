@@ -21,12 +21,20 @@ class ReleasePolicyTests(unittest.TestCase):
                 self.assertNotIn("\n  push:", text)
                 self.assertNotIn("\n  schedule:", text)
 
-    def test_daily_extractor_has_no_publishing_path(self):
+    def test_daily_extractor_only_updates_experimental(self):
+        # Owner decision 2026-12-06: automatic extractor updates, experimental channel only.
         text = (ROOT / ".github/workflows/extractor-update.yml").read_text(encoding="utf-8")
-        self.assertNotIn("git push", text)
+        self.assertIn("ref: experimental", text)
+        self.assertIn("TARGET_BRANCH: experimental", text)
+        self.assertIn('git push origin "HEAD:$TARGET_BRANCH"', text)
+        self.assertIn("gh workflow run experimental.yml", text)
+        self.assertNotIn("main", text.replace("maintain", ""))
+        self.assertNotIn("release.yml", text)
         self.assertNotIn("gh release create", text)
         self.assertNotIn("uses: ./.github/actions/publish", text)
-        self.assertIn("contents: read", text)
+        self.assertIn("git add app/build.gradle.kts\n", text)
+        self.assertIn("steps.test.outcome == 'success'", text)
+        self.assertIn("extractor-blocklist", text)
 
     def test_regular_builds_still_run_on_push(self):
         text = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
