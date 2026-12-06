@@ -430,7 +430,7 @@ private fun TitleWithAudioLabel(title: String, audioLabel: String?) {
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun SeekBar(positionMs: Long, durationMs: Long?, onSeek: (Long) -> Unit) {
+internal fun SeekBar(positionMs: Long, durationMs: Long?, onSeek: (Long) -> Unit) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val duration = durationMs ?: 0L
     val fraction = if (duration > 0) (positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
