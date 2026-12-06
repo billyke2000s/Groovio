@@ -21,12 +21,10 @@ import com.groovio.app.GroovioApplication
 import com.groovio.app.data.PlaylistSummary
 import com.groovio.app.data.TrackEntity
 import com.groovio.app.data.TrackMapping
-import com.groovio.app.online.InnertubeAudio
+import com.groovio.app.online.YouTubeErrors
 import com.groovio.app.online.NoPlayableAudioException
 import com.groovio.app.online.SpokenSourceRejectedException
 import com.groovio.app.online.OnlineMedia
-import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
-import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import com.groovio.app.online.OnlineTrack
 import com.groovio.app.online.SpotifyCollection
 import com.groovio.app.online.SpotifyImporter
@@ -164,9 +162,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private fun describeError(error: Throwable): String {
         val causes = generateSequence(error) { it.cause }.take(10)
             .flatMap { sequenceOf(it) + it.suppressed.asSequence() }.toList()
+        val youtube = YouTubeErrors.diagnose(error)
         return when {
-            causes.any { it is SignInConfirmNotBotException || it is ReCaptchaException || it is InnertubeAudio.BlockedException } ->
-                "YouTube is blocking this network right now. Try again later or switch network."
+            youtube != null -> YouTubeErrors.message(youtube, getApplication<GroovioApplication>().youtubeAccount.isSignedIn)
             causes.any { it is SpokenSourceRejectedException } -> {
                 val status = causes.filterIsInstance<SpokenSourceRejectedException>().first().status
                 if (status != null) "No tested source worked for this recording (HTTP $status). Try another upload."

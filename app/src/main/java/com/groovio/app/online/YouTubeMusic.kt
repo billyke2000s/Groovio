@@ -59,6 +59,8 @@ class YouTubeMusic(
     /** Settings → Audio quality → Data saver. */
     private val dataSaver: () -> Boolean = { false },
     private val onlineAllowed: () -> Boolean = { true },
+    /** Optional YouTube sign-in: request headers for the account, or null when signed out. */
+    private val auth: (origin: String) -> Map<String, String>? = { null },
 ) {
 
     private fun requireOnline() { if (!onlineAllowed()) throw java.io.IOException("Offline mode is enabled") }
@@ -198,7 +200,7 @@ class YouTubeMusic(
     }
 
     /** The Discord bot's way of getting audio (TV / Android VR clients), on the phone. */
-    private val innertube = InnertubeAudio(clock = clock)
+    private val innertube = InnertubeAudio(clock = clock, auth = auth)
 
     fun resolve(videoId: String, spoken: Boolean = false): ResolvedAudio {
         requireOnline()
@@ -239,6 +241,11 @@ class YouTubeMusic(
         for (client in InnertubeAudio.CLIENTS) {
             val candidate = runCatching { innertube.resolveWith(client, videoId, saver) }.getOrNull() ?: continue
             accept(candidate)?.let { return it }
+        }
+        // Optional sign-in: one signed-in TV request, only when the user has signed in.
+        if (innertube.canSignIn) {
+            runCatching { innertube.resolveWith(InnertubeAudio.TV, videoId, saver, signedIn = true) }
+                .getOrNull()?.let { accept(it)?.let { selected -> return selected } }
         }
 
         // NewPipe may offer other audio bitrates/codecs or an older muxed file.

@@ -87,6 +87,7 @@ private object Routes {
     const val DOWNLOADS = "downloads"
     const val LOCAL_FILES = "local_files"
     const val SEARCH = "full_search"
+    const val YOUTUBE_SIGN_IN = "youtube_sign_in"
 }
 
 private enum class Tab(val label: String, val icon: ImageVector) {
@@ -476,6 +477,13 @@ fun GroovioApp(
                 onBack = { nav.popBackStack() },
                 onOpenDownloads = { nav.navigate(Routes.DOWNLOADS) { launchSingleTop = true } },
                 onSleepTimer = vm::setSleepTimer,
+                onSignInYouTube = { nav.navigate(Routes.YOUTUBE_SIGN_IN) { launchSingleTop = true } },
+            )
+        }
+        composable(Routes.YOUTUBE_SIGN_IN) {
+            com.groovio.app.ui.settings.YouTubeSignInScreen(
+                onBack = { nav.popBackStack() },
+                onSignedIn = { nav.popBackStack() },
             )
         }
         composable(Routes.QUEUE) {

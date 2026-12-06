@@ -42,3 +42,12 @@ The owner confirmed that v0.1.71 at source `6d2c55a372b2f7d6598032c78e3dee574b5e
 ## 2026-11-19 — Documentation reconciliation (observation, not new product approval)
 
 Current experimental source has unified **Your music** for completed private downloads and imported audio, with old Downloads/Local Files routes as aliases. Public `Music/Groovio/` copies remain optional separate files. Current verification and documentation roles are tracked in [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md); this docs-only change authorises no new stable audio.
+
+## 2026-12-06 — Optional YouTube sign-in, throwaway accounts only (owner decision)
+
+The owner asked for real, optional YouTube sign-in, shown behind a large warning to treat the account as if it will be banned and to make a new one.
+- Optional only: Groovio still works signed out and no account is ever required.
+- Google's own page runs in a WebView used only for sign-in (not as the app shell). Groovio never sees the password; it saves the youtube.com session cookies in private app storage (`youtube_account` preferences), excluded from Android cloud backup and device transfer, never logged and not in Groovio's library backup file. The WebView's own cookies are wiped after capture and on sign-out.
+- Signed-out clients are always tried first. The account is used only for the TV client (which accepts cookies) and only when YouTube refused for a reason a sign-in can fix (bot check, age restriction, sign-in required, members-only), to keep the account's request count and ban risk low.
+- Risk accepted by the owner: YouTube/Google may suspend or ban the account, possibly the whole Google account. The warning says so in full.
+- Not yet verified on a phone: that Google allows this WebView sign-in, and that signed-in requests get past a bot check.
