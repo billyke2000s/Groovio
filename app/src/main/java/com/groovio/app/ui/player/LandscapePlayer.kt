@@ -14,6 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
@@ -22,7 +27,6 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -78,7 +82,9 @@ internal object LandscapeVideoMatch {
     fun accepts(title: String, artist: String, durationMs: Long, video: OnlineTrack): Boolean {
         if (durationMs !in 30_000L..900_000L) return false
         val name = video.title.lowercase()
-        if (!name.contains("official") || !name.contains("video") || unwanted.containsMatchIn(name)) return false
+        val trackHas = unwanted.findAll(title.lowercase()).map { it.value }.toSet()
+        val bad = unwanted.findAll(name).any { it.value !in trackHas }
+        if (!name.contains("official") || !name.contains("video") || bad) return false
         val trackWords = tokens(title.substringBefore('(').substringBefore('['))
             .filter { it.length > 1 && it !in setOf("feat", "ft", "featuring") }
         if (trackWords.isEmpty() || !trackWords.all { it in tokens(name) }) return false
@@ -96,7 +102,10 @@ internal object LandscapeVideoMatch {
  * No audio service, queue, audio URL cache or MediaController call is changed.
  */
 internal class LandscapeVideoResolver(private val youtube: YouTubeMusic) {
-    fun find(title: String, artist: String, durationMs: Long): LandscapeVideoSource? {
+    fun find(videoId: String?, title: String, artist: String, durationMs: Long): LandscapeVideoSource? {
+        // The song is often itself a music video upload: its own picture is a perfect match
+        // (same timing, same edit). "Artist - Topic" uploads are audio with a still image.
+        videoId?.let { id -> runCatching { ownVideo(id, durationMs) }.getOrNull()?.let { return it } }
         val matches = youtube.searchSpoken("$artist $title official music video")
             .filter { LandscapeVideoMatch.accepts(title, artist, durationMs, it) }
             .take(3)
@@ -107,9 +116,21 @@ internal class LandscapeVideoResolver(private val youtube: YouTubeMusic) {
         return null
     }
 
-    private fun videoStream(videoId: String): LandscapeVideoSource? {
+    private fun ownVideo(videoId: String, durationMs: Long): LandscapeVideoSource? {
+        val info = info(videoId)
+        if (info.uploaderName.orEmpty().endsWith(" - Topic")) return null
+        if (info.duration > 0 && abs(info.duration * 1000 - durationMs) > 4_000L) return null
+        return pick(info)
+    }
+
+    private fun info(videoId: String): StreamInfo {
         val service = ServiceList.YouTube
-        val info = StreamInfo.getInfo(service, service.streamLHFactory.fromId(videoId).url)
+        return StreamInfo.getInfo(service, service.streamLHFactory.fromId(videoId).url)
+    }
+
+    private fun videoStream(videoId: String): LandscapeVideoSource? = pick(info(videoId))
+
+    private fun pick(info: StreamInfo): LandscapeVideoSource? {
         val candidates = (info.videoOnlyStreams + info.videoStreams)
             .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.content.isNotBlank() }
         fun height(resolution: String): Int = Regex("(\\d{3,4})p").find(resolution)?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -162,7 +183,9 @@ internal fun LandscapePlayer(
         try {
             found = withTimeoutOrNull(12_000L) {
                 withContext(Dispatchers.IO) {
-                    runCatching { LandscapeVideoResolver(app.youtube).find(state.title, artist, duration) }.getOrNull()
+                    runCatching {
+                        LandscapeVideoResolver(app.youtube).find(state.currentMediaId?.removePrefix("yt:"), state.title, artist, duration)
+                    }.getOrNull()
                 }
             }
         } finally {
@@ -212,7 +235,6 @@ internal fun LandscapePlayer(
             controlsVisible = false
         }
     }
-    var dragPosition by remember(state.currentMediaId) { mutableStateOf<Float?>(null) }
     Box(Modifier.fillMaxSize().background(GroovioColors.Background).clickable { controlsVisible = !controlsVisible }) {
         if (player != null) {
             AndroidView(
@@ -233,15 +255,32 @@ internal fun LandscapePlayer(
             }
         }
 
+        val videoAllowedHere = videoMode == "always" || (videoMode == "wifi" && wifi)
+        val status = when {
+            videoMode == "off" || state.currentMediaId?.startsWith("yt:") != true -> null
+            !preferVideo -> null
+            offline || !online -> "Video needs a connection"
+            !videoAllowedHere -> "Video plays on Wi-Fi only (Settings)"
+            resolving -> "Finding the video…"
+            player != null && !firstFrame && failedUrl != video?.url -> "Loading video…"
+            found == null || failedUrl == video?.url -> "No matching video for this song"
+            else -> null
+        }
+        // Controls stay clear of the status bar, camera cut-out and navigation buttons;
+        // the video itself still fills the screen.
         if (controlsVisible) Row(
-            Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 14.dp, vertical = 4.dp),
+            Modifier.fillMaxWidth().align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .padding(horizontal = 14.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             IconButton(onClick = onCollapse) { Icon(Icons.Default.KeyboardArrowDown, "Close player", tint = Color.White) }
-            if ((videoMode == "always" || (videoMode == "wifi" && wifi)) && online && !offline && state.currentMediaId?.startsWith("yt:") == true) {
+            status?.let { Text(it, color = Color.LightGray, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) }
+            if (videoAllowedHere && online && !offline && state.currentMediaId?.startsWith("yt:") == true) {
                 TextButton(onClick = { preferVideo = !preferVideo }) {
-                    Text(if (preferVideo) "Artwork" else "Video", color = Color.White)
+                    // Says what tapping does, not what is (or isn't) on screen.
+                    Text(if (preferVideo) "Show artwork" else "Show video", color = Color.White)
                 }
             }
         }
@@ -249,6 +288,7 @@ internal fun LandscapePlayer(
         if (controlsVisible) Column(
             Modifier.fillMaxWidth().align(Alignment.BottomCenter)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.92f))))
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                 .padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 2.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -269,17 +309,8 @@ internal fun LandscapePlayer(
                     Icon(Icons.Default.SkipNext, "Next", tint = Color.White)
                 }
             }
-            if (duration > 0L) {
-                Slider(
-                    value = dragPosition ?: (positionMs.toFloat() / duration).coerceIn(0f, 1f),
-                    onValueChange = { dragPosition = it },
-                    onValueChangeFinished = {
-                        dragPosition?.let { onSeek((it * duration).toLong()) }
-                        dragPosition = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            // Same thin seek bar as the portrait player.
+            SeekBar(positionMs, state.durationMs, onSeek)
         }
     }
 }

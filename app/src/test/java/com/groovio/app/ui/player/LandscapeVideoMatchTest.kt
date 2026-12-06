@@ -37,4 +37,12 @@ class LandscapeVideoMatchTest {
         assertFalse(LandscapeVideoMatch.accepts("Bad Boys", "Inner Circle", 227_000L,
             video("Inner Circle - Bad Boys (Official Video)", duration = 0L)))
     }
+
+    @Test fun aLiveRecordingCanMatchItsLiveVideo() {
+        assertTrue(LandscapeVideoMatch.accepts("You Gave Me A Mountain (Live in Honolulu)", "Elvis Presley", 210_000L,
+            video("Elvis Presley - You Gave Me A Mountain (Live, Official Video)", duration = 211_000L, uploader = "Elvis Presley")))
+        // ...but a live song still never gets a remix video.
+        assertFalse(LandscapeVideoMatch.accepts("You Gave Me A Mountain (Live)", "Elvis Presley", 210_000L,
+            video("Elvis Presley - You Gave Me A Mountain (Remix, Official Video)", duration = 211_000L, uploader = "Elvis Presley")))
+    }
 }
