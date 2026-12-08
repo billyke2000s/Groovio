@@ -36,7 +36,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $base = 'https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.zip'
+          $base = 'https://downloads.videolan.org/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.zip'
           Invoke-WebRequest $base -OutFile vlc.zip
           $expected = ((Invoke-WebRequest "$base.sha256").Content -split '\s+')[0]
           if ($expected -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash vlc.zip -Algorithm SHA256).Hash -ne $expected) { throw 'VLC checksum mismatch' }

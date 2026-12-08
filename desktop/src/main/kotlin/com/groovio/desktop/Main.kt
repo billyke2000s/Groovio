@@ -1,6 +1,11 @@
 package com.groovio.desktop
 
 import com.groovio.app.online.*
+import com.groovio.app.lyrics.*
+import com.groovio.app.playback.EqualizerPresets
+import com.groovio.app.offline.AudioTransfer
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
@@ -20,10 +25,10 @@ import javax.swing.border.EmptyBorder
 import javax.sound.sampled.*
 import kotlin.math.*
 
-internal data class Song(val id: String, val title: String, val artist: String = "", val file: String = "") {
+internal data class Song(val id: String, val title: String, val artist: String = "", val file: String = "", val duration: Long? = null, val artwork: String? = null, val spoken: Boolean = false) {
     override fun toString() = if (artist.isBlank()) title else "$title  —  $artist"
     companion object {
-        fun online(t: OnlineTrack) = Song(t.id, t.title, t.artist.orEmpty())
+        fun online(t: OnlineTrack) = Song(t.id, t.title, t.artist.orEmpty(), duration = t.durationMs, artwork = t.thumbnailUrl)
         fun local(f: File) = Song(f.absolutePath, f.nameWithoutExtension, file = f.absolutePath)
     }
 }
@@ -36,18 +41,24 @@ internal class Library(private val file: File) {
             val count = p.getProperty("count", "0").toInt().coerceIn(0, 100000)
             repeat(count) { i ->
                 val id = p.getProperty("$i.id") ?: return@repeat
-                saved += Song(id, p.getProperty("$i.title", id), p.getProperty("$i.artist", ""), p.getProperty("$i.file", ""))
+                saved += Song(id, p.getProperty("$i.title", id), p.getProperty("$i.artist", ""), p.getProperty("$i.file", ""), p.getProperty("$i.duration")?.toLongOrNull(), p.getProperty("$i.artwork"), p.getProperty("$i.spoken") == "true")
             }
         }
     }
     fun toggle(song: Song) {
         val next = saved.toMutableList()
         if (!next.removeAll { it.id == song.id && it.file == song.file }) next += song
+        replace(next)
+    }
+    fun add(song: Song) {
+        replace(saved.filterNot { it.id == song.id && it.file == song.file } + song)
+    }
+    fun replace(next: List<Song>) {
         file.parentFile.mkdirs()
         val p = Properties()
         p["count"] = next.size.toString()
         next.forEachIndexed { i, s ->
-            p["$i.id"] = s.id; p["$i.title"] = s.title; p["$i.artist"] = s.artist; p["$i.file"] = s.file
+            p["$i.id"] = s.id; p["$i.title"] = s.title; p["$i.artist"] = s.artist; p["$i.file"] = s.file; p["$i.duration"] = s.duration?.toString().orEmpty(); p["$i.artwork"] = s.artwork.orEmpty(); p["$i.spoken"] = s.spoken.toString()
         }
         val temp = File.createTempFile("library-", ".tmp", file.parentFile)
         try {
@@ -89,7 +100,24 @@ private fun uiDefaults() {
 
 private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio") {
     private val player = factory.mediaPlayers().newMediaPlayer()
-    private val music = YouTubeMusic()
+    private var offline = false
+    private var dataSaver = false
+    private val music = YouTubeMusic(dataSaver = { dataSaver }, onlineAllowed = { !offline })
+    private val spotify = SpotifyImporter()
+    private val dataDir = File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "Groovio/desktop")
+    private val lyricsRepository = LyricsRepository(File(dataDir, "lyrics"))
+    private val downloadLibrary = Library(File(dataDir, "downloads.properties"))
+    private val history = Library(File(dataDir, "history.properties"))
+    private val playlists = File(dataDir, "playlists").apply { mkdirs() }
+    private val http = OkHttpClient.Builder().connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS).readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
+    private val art = JLabel().apply { preferredSize = Dimension(152, 152); horizontalAlignment = SwingConstants.CENTER }
+    private val eq = factory.equalizer().newEqualizer()
+    private var sleepAt = 0L
+    private val mode = JComboBox(arrayOf("Songs", "Albums", "Playlists", "Podcasts / audiobooks", "Artist"))
+    private var lyricDialog: JDialog? = null
+    private var lyricTimer: Timer? = null
+    private var artGeneration = 0
+    private var currentPlaylist: Library? = null
     private val io = Executors.newFixedThreadPool(3) { r -> Thread(r, "groovio-network").apply { isDaemon = true } }
     private val library = Library(File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "Groovio/desktop/library.properties"))
     private val songs = DefaultListModel<Song>()
@@ -132,13 +160,19 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             add(brand); add(Box.createVerticalStrut(24))
             add(button("Search") { search.requestFocusInWindow() }); add(Box.createVerticalStrut(8))
             add(button("Your Library") { showLibrary() }); add(Box.createVerticalStrut(8))
-            add(button("Open audio files") { openFiles() }); add(Box.createVerticalGlue())
+            add(button("Open audio files") { openFiles() }); add(Box.createVerticalStrut(8))
+            add(button("Playlists") { choosePlaylist() }); add(Box.createVerticalStrut(8))
+            add(button("Downloads") { currentPlaylist = null; searchGeneration++; show(downloadLibrary.saved.filter { File(it.file).isFile }); status.text = "Offline downloads" }); add(Box.createVerticalStrut(8))
+            add(button("History") { currentPlaylist = null; searchGeneration++; show(history.saved.asReversed()); status.text = "Recently played" }); add(Box.createVerticalStrut(8))
+            add(button("UK charts") { chart() }); add(Box.createVerticalStrut(8))
+            add(button("Settings") { settings() }); add(Box.createVerticalStrut(8))
+            add(art); add(Box.createVerticalGlue())
             add(JLabel("Windows preview"))
         }
         root.add(nav, BorderLayout.WEST)
         val center = JPanel(BorderLayout(8, 12)).apply { border = EmptyBorder(14, 14, 14, 14) }
         val searchRow = JPanel(BorderLayout(8, 0)).apply {
-            add(search, BorderLayout.CENTER); add(button("Search music") { runSearch() }, BorderLayout.EAST)
+            add(mode, BorderLayout.WEST); add(search, BorderLayout.CENTER); add(button("Search music") { runSearch() }, BorderLayout.EAST)
         }
         search.toolTipText = "Song, artist or YouTube video link"
         search.addActionListener { runSearch() }
@@ -158,6 +192,8 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             add(JPanel(FlowLayout(FlowLayout.LEFT)).apply {
                 add(button("Play selected") { playSelected() })
                 add(button("Save / remove selected") { results.selectedValue?.let(::toggleSave) })
+                add(button("Add to playlist") { results.selectedValue?.let { choosePlaylist(it) } })
+                add(button("Download") { results.selectedValue?.let(::download) })
                 add(button("Add to queue") {
                     results.selectedValue?.let { queue = queue + it; status.text = "Queued: " + it.title }
                 })
@@ -171,7 +207,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             add(JPanel(BorderLayout(8, 0)).apply { add(seek, BorderLayout.CENTER); add(clock, BorderLayout.EAST) }, BorderLayout.CENTER)
             add(JPanel(FlowLayout(FlowLayout.CENTER, 12, 4)).apply {
                 add(button("Previous") { move(-1) }); add(play); add(button("Next") { move(1) })
-                add(button("Stop") { stop() })
+                add(button("Stop") { stop() }); add(button("Lyrics") { lyrics() }); add(button("Queue") { currentPlaylist = null; searchGeneration++; show(queue) })
                 add(button("Save") { current?.let(::toggleSave) })
                 add(shuffle); add(repeat); add(JLabel("Volume")); add(volume)
             }, BorderLayout.SOUTH)
@@ -206,7 +242,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         })
         addWindowListener(object : WindowAdapter() {
             override fun windowClosing(e: WindowEvent) {
-                closing = true; generation++; searchGeneration++; timer.stop(); io.shutdownNow()
+                closing = true; generation++; searchGeneration++; timer.stop(); lyricTimer?.stop(); lyricDialog?.dispose(); io.shutdownNow()
                 player.release(); factory.release(); dispose()
             }
         })
@@ -220,7 +256,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         songs.clear(); items.forEach(songs::addElement)
         if (songs.size() > 0) results.selectedIndex = 0
     }
-    private fun showLibrary() { searchGeneration++; show(library.saved.toList()); status.text = "${songs.size()} saved songs" }
+    private fun showLibrary() { currentPlaylist = null; searchGeneration++; show(library.saved.toList()); status.text = "${songs.size()} saved songs" }
     private fun toggleSave(song: Song) {
         runCatching { library.toggle(song) }.onSuccess {
             status.text = if (library.saved.any { it.id == song.id && it.file == song.file }) "Saved: ${song.title}" else "Removed: ${song.title}"
@@ -240,11 +276,24 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private fun runSearch() {
         val q = search.text.trim(); if (q.isEmpty()) return
         val request = ++searchGeneration
+        currentPlaylist = null
+        if (offline) { status.text = "Offline mode: search is disabled"; return }
+        val category = mode.selectedIndex
         status.text = "Searching…"
         io.submit {
             val answer = runCatching {
                 val id = YouTubeLinks.videoId(q)
-                if (id != null) listOf(Song.online(music.trackById(id))) else music.searchSongs(q).map(Song::online)
+                val playlistId = YouTubeLinks.playlistId(q)
+                when {
+                    id != null -> listOf(Song.online(music.trackById(id)))
+                    playlistId != null -> music.albumTracks(music.playlistById(playlistId)).map(Song::online)
+                    SpotifyLinks.findLink(q) != null || SpotifyLinks.parse(q) != null -> spotify.load(SpotifyLinks.findLink(q) ?: q).tracks.mapNotNull { spotify.match(it)?.let(Song::online) }
+                    category == 1 -> music.searchAlbums(q).firstOrNull()?.let { music.albumTracks(it).map(Song::online) }.orEmpty()
+                    category == 2 -> music.searchPlaylists(q).firstOrNull()?.let { music.albumTracks(it).map(Song::online) }.orEmpty()
+                    category == 3 -> music.searchSpoken(q).map { Song.online(it).copy(spoken = true) }
+                    category == 4 -> music.artist(q).songs.map(Song::online)
+                    else -> music.searchSongs(q).map(Song::online)
+                }
             }
             SwingUtilities.invokeLater {
                 if (!closing && request == searchGeneration) answer.onSuccess {
@@ -271,15 +320,17 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private fun start(song: Song) {
         stop()
         val request = ++generation
-        current = song; title.text = song.title; info.text = song.artist
+        current = song; title.text = song.title; info.text = song.artist; loadArt(song); lyricDialog?.dispose(); lyricTimer?.stop()
         resolving = true; play.text = "Cancel"; status.text = "Opening audio…"
         io.submit {
             val answer = runCatching {
-                if (song.file.isNotBlank()) {
-                    val file = File(song.file); check(file.isFile) { "Local file no longer exists" }
+                val downloaded = downloadLibrary.saved.firstOrNull { it.id == song.id && File(it.file).isFile }
+                val local = song.file.ifBlank { downloaded?.file.orEmpty() }
+                if (local.isNotBlank()) {
+                    val file = File(local); check(file.isFile) { "Local file no longer exists" }
                     ResolvedAudio(file.toURI().toString(), null, 0, emptyMap(), System.currentTimeMillis())
                 } else {
-                    music.invalidate(song.id); music.resolve(song.id)
+                    check(!offline) { "This song is not downloaded" }; music.invalidate(song.id); music.resolve(song.id, song.spoken)
                 }
             }
             SwingUtilities.invokeLater {
@@ -296,16 +347,135 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                         val details = listOfNotNull(source.codec?.uppercase(Locale.ROOT), source.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" })
                         info.text = (listOf(song.artist) + details).filter { it.isNotBlank() }.joinToString(" · ")
                         if (player.media().play(source.url, *opts)) {
-                            player.audio().setVolume(volume.value); status.text = "Opening: ${song.title}"
+                            player.audio().setVolume(volume.value); runCatching { history.add(song) }; status.text = "Opening: ${song.title}"
                         } else status.text = "Could not open audio."
                     }.onFailure { status.text = "Playback unavailable: " + (it.message ?: it.javaClass.simpleName) }
                 }
             }
         }
     }
+    private fun loadArt(song: Song) {
+        art.icon = null
+        val req = ++artGeneration
+        val url = song.artwork?.takeIf { it.startsWith("https://") && !offline } ?: return
+        io.submit {
+            val image = runCatching {
+                http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->
+                    if (!r.isSuccessful) return@use null
+                    r.body?.byteStream()?.use { javax.imageio.ImageIO.read(it) }
+                }
+            }.getOrNull()
+            SwingUtilities.invokeLater { if (!closing && req == artGeneration && image != null) art.icon = ImageIcon(image.getScaledInstance(145, 145, Image.SCALE_SMOOTH)) }
+        }
+    }
+    private fun choosePlaylist(song: Song? = null) {
+        val options = playlists.listFiles { f -> f.isFile && f.extension == "properties" }?.map { it.nameWithoutExtension }?.sorted().orEmpty()
+        val selected = JOptionPane.showInputDialog(this, if (song == null) "Open a playlist or create one" else "Add to playlist", "Playlists", JOptionPane.PLAIN_MESSAGE, null, (listOf("Create new…") + options).toTypedArray(), "Create new…") as? String ?: return
+        val name = if (selected == "Create new…") JOptionPane.showInputDialog(this, "Playlist name")?.trim() ?: return else selected
+        if (!name.matches(Regex("[a-zA-Z0-9 _-]{1,80}"))) { status.text = "Use letters, numbers, spaces, hyphens or underscores."; return }
+        val list = Library(File(playlists, "$name.properties"))
+        runCatching { if (song != null) list.add(song) else if (selected == "Create new…") list.replace(emptyList()) }.onFailure { status.text = "Playlist could not be saved"; return }
+        if (song != null) status.text = "Added to $name"
+        else { searchGeneration++; currentPlaylist = list; show(list.saved); status.text = "Playlist: $name" }
+    }
+    private fun chart() {
+        if (offline) { status.text = "Offline mode"; return }
+        val req = ++searchGeneration
+        currentPlaylist = null; status.text = "Loading UK chart…"
+        io.submit {
+            val response = runCatching { ChartDiscovery().ukChart().tracks.mapNotNull { spotify.match(it)?.let(Song::online) } }
+            SwingUtilities.invokeLater { if (!closing && req == searchGeneration) response.onSuccess { show(it); status.text = "${it.size} matched chart songs" }.onFailure { status.text = "Chart failed: ${it.message}" } }
+        }
+    }
+    private fun download(song: Song) {
+        if (offline || song.file.isNotBlank()) { status.text = "Download requires an online track."; return }
+        if (downloadLibrary.saved.any { it.id == song.id && File(it.file).isFile }) { status.text = "Already downloaded."; return }
+        if (JOptionPane.showConfirmDialog(this, "Save a local copy only if you have permission to download this recording.", "Download", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return
+        status.text = "Downloading ${song.title}…"
+        io.submit {
+            val response = runCatching {
+                val dir = File(dataDir, "audio").apply { mkdirs() }
+                val id = song.id.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) } ?: error("Invalid track ID")
+                val source = music.resolve(id, song.spoken)
+                val dest = File(dir, "$id.media")
+                val temp = File.createTempFile("$id-", ".part", dir)
+                try {
+                    runBlocking { AudioTransfer(http).save(source, temp, { closing || Thread.currentThread().isInterrupted }) { percent -> SwingUtilities.invokeLater { if (!closing) status.text = "Downloading: $percent%" } } }
+                    Files.move(temp.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    song.copy(file = dest.absolutePath)
+                } finally { temp.delete() }
+            }
+            SwingUtilities.invokeLater {
+                if (!closing) response.onSuccess {
+                    runCatching { downloadLibrary.add(it) }.onSuccess { status.text = "Downloaded: ${song.title}" }.onFailure { status.text = "Could not save download index: ${it.message}" }
+                }.onFailure { status.text = "Download failed: ${it.message}" }
+            }
+        }
+    }
+    private fun lyrics() {
+        val song = current ?: return
+        lyricDialog?.dispose(); lyricTimer?.stop()
+        val dialog = JDialog(this, "Lyrics — ${song.title}", false)
+        lyricDialog = dialog
+        val model = DefaultListModel<String>()
+        val lines = JList(model)
+        model.addElement("Loading lyrics…")
+        dialog.add(JScrollPane(lines)); dialog.setSize(520, 600); dialog.setLocationRelativeTo(this); dialog.isVisible = true
+        if (offline) { model.clear(); model.addElement("Online lyrics lookup disabled in offline mode."); return }
+        io.submit {
+            val result = runCatching { runBlocking { lyricsRepository.load(LyricsTrack(song.id, song.title, song.artist, song.duration)) } }
+            SwingUtilities.invokeLater {
+                if (!closing && dialog.isDisplayable && current == song) {
+                    model.clear()
+                    when (val found = result.getOrNull()) {
+                        is LyricsLookup.Found -> {
+                            val doc = found.document
+                            if (doc.synced.isNotEmpty()) {
+                                doc.synced.forEach { model.addElement(it.text) }
+                                lines.addMouseListener(object : MouseAdapter() {
+                                    override fun mouseClicked(e: MouseEvent) { doc.synced.getOrNull(lines.selectedIndex)?.let { if (player.status().isSeekable) player.controls().setTime(it.timeMs) } }
+                                })
+                                lyricTimer = Timer(300) {
+                                    if (!dialog.isDisplayable || current != song) lyricTimer?.stop()
+                                    else { val i = LrcLyrics.activeIndex(doc.synced, player.status().time()); if (i >= 0 && lines.selectedIndex != i) { lines.selectedIndex = i; lines.ensureIndexIsVisible(i) } }
+                                }.apply { start() }
+                            } else (doc.plain ?: "Instrumental").lines().forEach(model::addElement)
+                        }
+                        is LyricsLookup.Failed -> model.addElement(found.message)
+                        else -> model.addElement("No matching lyrics available.")
+                    }
+                }
+            }
+        }
+    }
+    private fun settings() {
+        val off = JCheckBox("Offline only", offline)
+        val saver = JCheckBox("Data saver", dataSaver)
+        val presets = JComboBox(EqualizerPresets.all.map { it.name }.toTypedArray())
+        val sliders = List(5) { JSlider(-10, 10, 0).apply { majorTickSpacing = 5; paintTicks = true; paintLabels = true } }
+        presets.addActionListener { EqualizerPresets.all[presets.selectedIndex].bands.forEachIndexed { i, v -> sliders[i].value = v } }
+        val sleep = JSpinner(SpinnerNumberModel(0, 0, 720, 5))
+        val controls = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            add(off); add(saver); add(JLabel("Equaliser preset")); add(presets)
+            listOf("Bass","Low mid","Mid","High mid","Treble").forEachIndexed { i, label -> add(JLabel(label)); add(sliders[i]) }
+            add(JLabel("Sleep timer (minutes; 0 disables)")); add(sleep)
+        }
+        if (JOptionPane.showConfirmDialog(this, controls, "Settings", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION) {
+            offline = off.isSelected; dataSaver = saver.isSelected; music.clearCache()
+            for (i in 0 until 10) eq.setAmp(i, sliders[i / 2].value.toFloat())
+            eq.setPreamp(-sliders.maxOf { it.value }.coerceAtLeast(0).toFloat())
+            player.audio().setEqualizer(eq)
+            val minutes = sleep.value as Int; sleepAt = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0L
+            if (offline && current?.file.isNullOrBlank()) stop()
+            status.text = "Settings applied."
+        }
+    }
     private fun time(ms: Long): String { val seconds = ms.coerceAtLeast(0) / 1000; return "%d:%02d".format(seconds / 60, seconds % 60) }
     private fun updateProgress() {
-        if (closing || resolving) return
+        if (closing) return
+        if (sleepAt > 0 && System.currentTimeMillis() >= sleepAt) { sleepAt = 0; stop(); status.text = "Sleep timer finished." }
+        if (resolving) return
         val length = player.status().length(); val elapsed = player.status().time()
         clock.text = time(elapsed) + " / " + time(length)
         if (!seek.valueIsAdjusting) {
