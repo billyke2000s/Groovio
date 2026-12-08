@@ -165,7 +165,7 @@ fun SettingsScreen(
             "skipFailed" to skipFailed,"fadeSongs" to fadeSongs,"wifiOnly" to wifiOnly,"offlineOnly" to offlineOnly,
             "highResolutionMobileArtwork" to highResolutionMobileArtwork),
         equalizerBands=equalizerBands,landscapeVideoMode=landscapeVideoMode,effectStatus=effectStatus,
-        downloadCount=downloads.size,downloadBytes=app.downloads.bytes(),note=note,busy=busy,
+        downloadCount=downloads.size,downloadBytes=app.downloads.bytes().toLong(),note=note,busy=busy,
         change={ key,value -> when(key) {
             "equalizerEnabled" -> settings.setEqualizerEnabled(value)
             "dataSaver" -> {settings.setDataSaver(value);app.youtube.clearCache()}
@@ -179,6 +179,7 @@ fun SettingsScreen(
             "wifiOnly" -> {settings.setWifiOnly(value);app.downloads.cancelAll()}
             "offlineOnly" -> {settings.setOfflineOnly(value);if(value)app.downloads.cancelAll()}
             "highResolutionMobileArtwork" -> settings.setHighResolutionMobileArtwork(value)
+            else -> Unit
         } },onBands=settings::setEqualizerBands,onLandscape=settings::setLandscapeVideoMode,
         onOpenDownloads=onOpenDownloads,onSleep={showSleep=true},onDeleteDownloads={confirmDeleteDownloads=true},
         onExport={export.launch("groovio-backup.json")},

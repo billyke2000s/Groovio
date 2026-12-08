@@ -402,8 +402,8 @@ private fun PlaylistDetail(
     onMore: (TrackEntity) -> Unit,
     onBack: () -> Unit,
 ) {
-    val name by remember(id) { vm.playlistName(id) }.collectAsState(initialValue = "")
-    val items by remember(id) { vm.playlistItems(id) }.collectAsState(initialValue = emptyList())
+    val name by remember(id) { vm.playlistName(id) }.collectAsState(initial = "")
+    val items by remember(id) { vm.playlistItems(id) }.collectAsState(initial = emptyList())
     var renaming by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val tracks = items.map { it.track }

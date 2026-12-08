@@ -150,6 +150,8 @@ private fun uiDefaults() {
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 private class Desktop(private val factory: MediaPlayerFactory, private val testMode: Boolean = false, private val safeMode: Boolean = false) : JFrame("Groovio") {
     private val nativeSettingsRevision = mutableIntStateOf(0)
+    private val libraryComposed = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val settingsComposed = java.util.concurrent.atomic.AtomicBoolean(false)
     private val nativePage = mutableStateOf("home")
     private var priorPage = "home"
     private val nativeLibraryView = mutableStateOf(LibraryView.ROOT)
@@ -1352,7 +1354,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
         song.title,song.artist.ifBlank { null },song.artwork)
     private fun songFromModel(track: TrackEntity): Song {
         val id=track.mediaId.removePrefix("yt:")
-        if(track.mediaId.startsWith("yt:")) return Song(id,track.title,track.artist.orEmpty(),artwork=track.artworkUri)
+        if(track.mediaId.startsWith("yt:")) return (followed.saved + spokenProgress.saved + downloadLibrary.saved + history.saved).lastOrNull { it.id==id }?.copy(title=track.title,artist=track.artist.orEmpty(),artwork=track.artworkUri) ?: Song(id,track.title,track.artist.orEmpty(),artwork=track.artworkUri)
         val file=runCatching { File(java.net.URI(track.mediaId)).absolutePath }.getOrDefault(id)
         return Song(file,track.title,track.artist.orEmpty(),file=file,artwork=track.artworkUri)
     }
@@ -1481,6 +1483,10 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     }
     fun verifySearch() { check(testMode); openSharedSearch() }
     fun searchReady() = searchComposed.get()
+    fun verifyLibrary() { check(testMode); openNativeLibrary() }
+    fun libraryReady() = libraryComposed.get()
+    fun verifySettings() { check(testMode); nativePage.value="settings" }
+    fun settingsReady() = settingsComposed.get()
     fun finishStartupTest() { check(testMode); shutdown() }
     private fun showQueue() {
         currentPlaylist = null; searchGeneration++
@@ -1966,13 +1972,13 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                 when(page) {
                     "home" -> { sharedHomeContent(); SideEffect { homeComposed.set(true) } }
                     "search" -> { sharedSearchContent(); SideEffect { searchComposed.set(true) } }
-                    "library" -> LibraryScreen(nativeLibraryModel,nativeLibraryView.value,{nativeLibraryView.value=it},
+                    "library" -> { LibraryScreen(nativeLibraryModel,nativeLibraryView.value,{nativeLibraryView.value=it},
                         sharedState.value.currentMediaId?.let { "yt:$it" },
                         onPlay={ tracks,i -> playHomeTracks(tracks.map(::songFromModel),i) },onMore={homeTrackMenu(songFromModel(it))},
                         versionName="Windows",onCheckUpdates={checkUpdates()},onOpenDownloads={show(downloadLibrary.saved);currentDownloadView=true;pageTitle.text="Downloads"},
                         onOpenFiles={showLocalHome()},onOpenSpoken={if(nativePage.value=="library") spokenBrowse(it)},onOpenArtist={search.text=it;mode.selectedIndex=4;runSearch()},
                         onSearch={openSharedSearch()},onOpenCollection={c -> if(c.playlistId!=null) openHomePlaylist(c.playlistId) else if(c.tracks.isNotEmpty()) {show(c.tracks.map(::songFromModel));pageTitle.text=c.title} else c.source?.let {openHomeAlbum(OnlineAlbum(it,c.title,null,c.artworkUri,c.kind))}},
-                        onLongPressCollection={ c -> if(c.playlistId!=null) {openHomePlaylist(c.playlistId);collectionActions()} else if(c.tracks.isNotEmpty()){show(c.tracks.map(::songFromModel));collectionActions()} })
+                        onLongPressCollection={ c -> if(c.playlistId!=null) {openHomePlaylist(c.playlistId);collectionActions()} else if(c.tracks.isNotEmpty()){show(c.tracks.map(::songFromModel));collectionActions()} }); SideEffect { libraryComposed.set(true) } }
                     "tracks" -> {
                         val tracks=nativeTracks.value.map(::trackModel)
                         val collection=RecentCollection("desktop-collection",nativeTitle.value,"Playlist",tracks.firstOrNull()?.artworkUri,tracks)
@@ -1981,7 +1987,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                             onOptions={collectionActions()})
                     }
                     "player" -> NativePlayer()
-                    "settings" -> NativeSettings()
+                    "settings" -> { NativeSettings(); SideEffect { settingsComposed.set(true) } }
                 }
             }
             if(page!="player" && page!="search" && page!="settings") {
@@ -2153,8 +2159,16 @@ fun main(args: Array<String>) {
                 val searchDeadline=System.nanoTime()+10_000_000_000L
                 while(!app.searchReady() && System.nanoTime()<searchDeadline) Thread.sleep(100)
                 check(app.searchReady()) { "Compose search did not initialise" }
+                SwingUtilities.invokeAndWait { app.verifyLibrary() }
+                val libDeadline=System.nanoTime()+5_000_000_000L
+                while(!app.libraryReady() && System.nanoTime()<libDeadline) Thread.sleep(100)
+                check(app.libraryReady()) { "Original Compose library did not initialise" }
+                SwingUtilities.invokeAndWait { app.verifySettings() }
+                val settingsDeadline=System.nanoTime()+5_000_000_000L
+                while(!app.settingsReady() && System.nanoTime()<settingsDeadline) Thread.sleep(100)
+                check(app.settingsReady()) { "Original Compose settings did not initialise" }
                 check(StartupLog.failure.get()==null) { "Uncaught UI error: "+StartupLog.failure.get() }
-                println("Packaged Compose Home, mini-player and search startup test passed.")
+                println("Packaged Compose Home, mini-player, search, library and settings startup test passed.")
             } finally { SwingUtilities.invokeAndWait { app.finishStartupTest() } }
             kotlin.system.exitProcess(0)
         }
