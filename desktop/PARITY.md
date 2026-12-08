@@ -11,17 +11,17 @@ Android application source and its release workflow remain unchanged.
 | UK chart discovery | Shared chart source and matching |
 | Local playback, volume, seek, shuffle, repeat, queue | VLC desktop implementation |
 | Saved songs, playlists, history | Local desktop storage; basic management |
-| Offline downloads | Shared transfer code, local indexed files; permission required |
-| Offline-only, data saver | Desktop controls |
+| Offline downloads | Shared transfer code, collection downloads, enable/disable and removal; permission required |
+| Offline-only, data saver | Desktop controls, autoplay, failed-track skipping and next-source preparation |
 | Lyrics | Shared LRCLIB repository; timed line navigation |
 | EQ presets, custom bands, sleep timer | Desktop controls |
 | Artwork | Current song artwork |
-| Podcast/audiobook discovery | Search, playback, followed recordings and resume position |
+| Podcast/audiobook discovery | Search, playback, followed recordings, resume position and speed |
 | Daily Mixes, Last Groove, recommendations | Daily mixes, Jump back in, related songs and genre discovery; complete shelf/UI parity pending |
 | Full playlist editing and collection downloads | Rename, delete, reorder, collection download added |
 | Android backup import/export | Online metadata JSON import/export; local files excluded |
 | Video landscape, motion/UI parity | Separate VLC video window for compatible streams; motion/UI parity pending |
-| Volume normalisation, fade, gapless, output switching | VLC normalisation option and end-of-track fade added; gapless, overlapping crossfade and in-app device switching pending |
+| Volume normalisation, fade, gapless, output switching | VLC normalisation and sequential fade out/in (matching Android semantics); gapless and in-app device switching pending |
 | Account sign-in, updates, system media keys | Windows release lookup added; installation, account and system media keys pending |
 | Android Auto/widgets | Android-specific; Windows equivalent not yet designed |
 
