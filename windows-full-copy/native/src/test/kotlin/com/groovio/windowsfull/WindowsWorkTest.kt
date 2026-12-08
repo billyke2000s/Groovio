@@ -12,7 +12,7 @@ import kotlin.test.*
 class WindowsWorkTest {
     private suspend fun WorkManager.await(state:WorkInfo.State):WorkInfo =
         withTimeout(8000) { getWorkInfosByTagFlow("test").first { rows->rows.any { it.state==state } }.first { it.state==state } }
-    @Test fun constraintsAndPersistentQueueRunOriginalWorkerContract()=runBlocking {
+    @Test fun constraintsAndPersistentQueueRunOriginalWorkerContract():Unit=runBlocking {
         val root=Files.createTempDirectory("groovio-worker").toFile()
         val calls=AtomicInteger()
         try {
@@ -36,7 +36,7 @@ class WindowsWorkTest {
             }
         } finally { root.deleteRecursively() }
     }
-    @Test fun cancellationWaitsForWorkerCleanup()=runBlocking {
+    @Test fun cancellationWaitsForWorkerCleanup():Unit=runBlocking {
         val root=Files.createTempDirectory("groovio-cancel").toFile()
         val started=CompletableDeferred<Unit>()
         val finished=CompletableDeferred<Unit>()
@@ -53,6 +53,7 @@ class WindowsWorkTest {
                     withContext(Dispatchers.IO){manager.cancelUniqueWork("track").result.get(5,TimeUnit.SECONDS)}
                     assertTrue(finished.isCompleted)
                     manager.await(WorkInfo.State.CANCELLED)
+                    Unit
                 }
             }
         } finally { root.deleteRecursively() }
