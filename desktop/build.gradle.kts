@@ -16,6 +16,9 @@ kotlin {
             "com/groovio/app/ui/player/SharedLyricsOverlay.kt", "com/groovio/app/ui/player/Artwork.kt",
             "com/groovio/app/ui/player/ArtworkQualityPolicy.kt", "com/groovio/app/ui/player/DesktopArtwork.kt",
             "com/groovio/app/ui/library/LibraryComponents.kt", "com/groovio/app/data/LibraryModels.kt", "com/groovio/app/data/LibraryBackup.kt", "com/groovio/app/ui/home/MixSelection.kt",
+            "com/groovio/app/ui/home/HomeScreen.kt", "com/groovio/app/ui/home/HomeModels.kt", "com/groovio/app/ui/home/HomeCardPolicy.kt",
+            "com/groovio/app/ui/home/DesktopHomeMark.kt", "com/groovio/app/ui/browse/AlbumCard.kt",
+            "com/groovio/app/data/RecentCollection.kt", "com/groovio/app/data/OnlineTrackMapping.kt", "com/groovio/app/update/AvailableUpdate.kt",
             "com/groovio/app/playback/PlayerUiState.kt", "com/groovio/app/playback/SleepTimer.kt",
             "com/groovio/app/playback/SleepTimerController.kt"
         )

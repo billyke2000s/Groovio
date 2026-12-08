@@ -34,3 +34,5 @@ The following gaps must not be considered complete: account sign-in; actual gapl
 ## Shared Compose migration
 
 Both targets compile the original theme, motion, mini player, artwork carousel, full portrait player, queue, playlist dialogs, lyric view, playback state and sleep timer from the same source files. Android retains its original orientation, font, Media3 and artwork adapters. Windows uses Compose Desktop and platform-specific VLC and artwork adapters, retaining the established Windows coral G for the tray, window and executable. The Windows shell and landscape screen remain transitional; Home/search/library/settings navigation and persistence still need to share the original logic. This is not full feature parity; verify both targets before replacing a working release.
+
+The original Android HomeScreen, album cards, collection and library models, backup parser and mix selection are also compiled by Windows. The Windows data/service adapter supplies them rather than copying their UI. Remaining work: search, settings and library screens, storage service unification and shared landscape video view.

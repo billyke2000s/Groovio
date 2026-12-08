@@ -6,9 +6,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
-/** A newer Groovio release with a downloadable APK. */
-data class AvailableUpdate(val version: String, val apkUrl: String, val pageUrl: String, val changes: String? = null)
-
 /**
  * Checks Groovio's GitHub releases for a newer build. Releases are tagged "v0.1.<build>",
  * built automatically when the code (or the NewPipe Extractor version) changes.

@@ -5,6 +5,13 @@ import com.groovio.app.playback.PlayerUiState
 import com.groovio.app.playback.QueueEntry
 import com.groovio.app.playback.SleepTimerController
 import com.groovio.app.data.PlaylistSummary
+import com.groovio.app.data.TrackEntity
+import com.groovio.app.data.RecentCollection
+import com.groovio.app.ui.home.HomeScreen
+import com.groovio.app.ui.home.HomeCardPolicy
+import com.groovio.app.ui.home.PersonalMix
+import com.groovio.app.ui.home.RelatedShelf
+import com.groovio.app.ui.home.DiscoverShelf
 import com.groovio.app.ui.player.*
 import com.groovio.app.ui.theme.GroovioTheme
 import androidx.compose.ui.awt.ComposePanel
@@ -199,7 +206,18 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     private val library = Library(File(dataDir, "library.properties"))
     private val songs = DefaultListModel<Song>()
     private val mainCards = JPanel(CardLayout())
-    private val home = JPanel()
+    private val home = JPanel(BorderLayout())
+    private var homePanel: ComposePanel? = null
+    private val homeRecent = mutableStateOf<List<Song>>(emptyList())
+    private val homeLikes = mutableIntStateOf(0)
+    private val homeCollections = mutableStateOf<List<RecentCollection>>(emptyList())
+    private val homeMixes = mutableStateOf<List<PersonalMix>>(emptyList())
+    private val homeRelated = mutableStateOf<RelatedShelf?>(null)
+    private val homeDiscover = mutableStateOf<List<DiscoverShelf>>(emptyList())
+    private val homeChart = mutableStateOf<SpotifyCollection?>(null)
+    private val homeHidden = mutableStateOf<Set<String>>(emptySet())
+    private var homeLoadAt = 0L
+    private var homeLoading = false
     private val pageTitle = JLabel("Home")
     private var homeVisible = false
     private val results = JList(songs)
@@ -351,9 +369,12 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                 add(JLabel(listOfNotNull(if (saved) "Offline" else null, song.duration?.let { time(it) }).joinToString(" · ")).apply { foreground = Color(175,175,185) },BorderLayout.EAST)
             }
         }
-        home.layout = BoxLayout(home,BoxLayout.Y_AXIS)
-        home.border = EmptyBorder(10,10,10,10)
-        mainCards.add(JScrollPane(home),"home")
+        if (!testMode) {
+            val host=ComposePanel(); homePanel=host
+            home.add(host,BorderLayout.CENTER)
+            host.setContent { GroovioTheme { CompositionLocalProvider(LocalDesktopArt provides sharedArtPolicy.value) { sharedHomeContent() } } }
+        }
+        mainCards.add(home,"home")
         mainCards.add(JScrollPane(results),"tracks")
         center.add(mainCards, BorderLayout.CENTER)
         center.add(JPanel(BorderLayout(8, 4)).apply {
@@ -1220,41 +1241,130 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     }
     private fun shutdown() {
         if (closing) return
-        persistPlayback(); closeVideo(false); closeVisual(); fullTimer?.stop(); fullPlayer?.dispose(); sharedWindow?.dispose(); miniPanel?.dispose(); closing = true; generation++; searchGeneration++
+        persistPlayback(); closeVideo(false); closeVisual(); fullTimer?.stop(); fullPlayer?.dispose(); sharedWindow?.dispose(); miniPanel?.dispose(); homePanel?.dispose(); closing = true; generation++; searchGeneration++
         timer.stop(); lyricTimer?.stop(); lyricDialog?.dispose(); downloadJobs.values.forEach { it.cancelled = true; it.future?.cancel(true) }; downloadExecutor.shutdownNow(); io.shutdownNow()
         trayIcon?.let { SystemTray.getSystemTray().remove(it) }; trayIcon = null
         mediaSession?.close(); mediaSession = null
         player.release(); factory.release(); dispose()
         if (testMode) { runCatching { preferences.removeNode() }; dataDir.deleteRecursively() }
     }
-    private fun showHome() {
-        searchGeneration++; currentPlaylist = null; activeSpokenCollection = null
-        homeVisible = true; pageTitle.text = "Home"; results.clearSelection()
-        home.removeAll()
-        fun section(title: String, cards: List<Pair<String,()->Unit>>) {
-            if (cards.isEmpty()) return
-            home.add(JLabel(title).apply { alignmentX = Component.LEFT_ALIGNMENT; font = Font("SansSerif",Font.BOLD,20); foreground = textColor; border = EmptyBorder(12,2,10,2) })
-            val grid = JPanel(GridLayout(0,2,10,10)).apply {
-                isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT; maximumSize = Dimension(Int.MAX_VALUE,((cards.size+1)/2)*76)
-                for ((name,action) in cards) add(button(name,action).apply { horizontalAlignment = SwingConstants.LEFT; border = EmptyBorder(14,16,14,16); preferredSize = Dimension(180,66); foreground = textColor; background = Color(47,43,52) })
-            }
-            home.add(grid); home.add(Box.createVerticalStrut(8))
+    private fun trackModel(song: Song): TrackEntity = TrackEntity(
+        if(song.id.matches(Regex("[A-Za-z0-9_-]{11}"))) "yt:${song.id}" else File(song.file.ifBlank { song.id }).toURI().toString(),
+        song.title,song.artist.ifBlank { null },song.artwork)
+    private fun songFromModel(track: TrackEntity): Song {
+        val id=track.mediaId.removePrefix("yt:")
+        if(track.mediaId.startsWith("yt:")) return Song(id,track.title,track.artist.orEmpty(),artwork=track.artworkUri)
+        val file=runCatching { File(java.net.URI(track.mediaId)).absolutePath }.getOrDefault(id)
+        return Song(file,track.title,track.artist.orEmpty(),file=file,artwork=track.artworkUri)
+    }
+    @Composable
+    private fun sharedHomeContent() {
+        var filter by remember { mutableStateOf("All") }
+        HomeScreen(
+            recent=homeRecent.value.map(::trackModel),likedCount=homeLikes.intValue,playlists=sharedPlaylists.value,
+            currentMediaId=sharedState.value.currentMediaId?.let { "yt:$it" },
+            onPlayRecent={ tracks,i -> playHomeTracks(tracks.map(::songFromModel),i) },
+            onOpenLiked={ showLibrary() },onOpenPlaylist={ id -> openHomePlaylist(id) },
+            onSearch={ search.requestFocusInWindow() },onOpenFiles={ showLocalHome() },
+            onMore={ track -> homeTrackMenu(songFromModel(track)) },
+            chart=homeChart.value,onPlayChart={ chart -> playHomeChart(chart,false) },onDownloadChart={ chart -> playHomeChart(chart,true) },
+            downloadsEnabled=downloadsEnabled && !offline,recentCollections=homeCollections.value,
+            onOpenCollection={ c -> if(c.playlistId!=null) openHomePlaylist(c.playlistId) else if(c.tracks.isNotEmpty()) { currentPlaylist=null; show(c.tracks.map(::songFromModel)) } else c.source?.let { openHomeAlbum(OnlineAlbum(it,c.title,null,c.artworkUri,c.kind)) } },
+            onOpenMix={ mix -> currentPlaylist=null; show(mix.tracks.map(Song::online)); pageTitle.text=mix.title },
+            onPlaylistLongPress={ collection,section ->
+                if(JOptionPane.showConfirmDialog(this,"Hide ${collection.title} from this Home shelf? Your library stays.","Home",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION) {
+                    homeHidden.value=homeHidden.value+HomeCardPolicy.key(section,collection.id)
+                    preferences.put("hiddenHomeCards",org.json.JSONArray(homeHidden.value.toList()).toString())
+                }
+            },
+            hiddenHomeCards=homeHidden.value,personalMixes=homeMixes.value,
+            onSaveMix={ mix ->
+                val name=mix.title.replace(Regex("[^a-zA-Z0-9 _-]"),"_").take(75)
+                val dest=File(playlists,"$name.properties")
+                if(!dest.exists()) Library(dest).replace(mix.tracks.map(Song::online))
+                syncSharedPlaylists(); status.text="Saved $name"
+            },
+            related=homeRelated.value,discover=homeDiscover.value,onOpenAlbum={ openHomeAlbum(it) },
+            onOpenSettings={ settings() },onPlayRelated={ tracks,i -> playHomeTracks(tracks.map(Song::online),i) },
+            filter=filter,onFilter={ label -> if(label=="Podcasts" || label=="Audiobooks") spokenBrowse(label) else filter=label },
+            modifier=Modifier.background(GroovioColors.Background),localFilesLabel="PC files"
+        )
+    }
+    private fun playHomeTracks(items: List<Song>, i: Int) {
+        if(i !in items.indices) return
+        queue=items; index=i; shuffleQueue=emptyList(); shuffleOrder=emptyList(); start(queue[index])
+    }
+    private fun openHomePlaylist(id: Long) {
+        val file=playlistFiles().getOrNull(id.toInt()) ?: return
+        val list=Library(file); searchGeneration++; currentPlaylist=list; playlistFile=file; show(list.saved); pageTitle.text=file.nameWithoutExtension
+    }
+    private fun showLocalHome() {
+        val items=(downloadLibrary.saved+localLibrary.saved).filter { it.file.isNotBlank() && File(it.file).isFile }.distinctBy { it.id }
+        if(items.isEmpty()) openFiles() else { currentPlaylist=null; searchGeneration++; show(items); pageTitle.text="Your music" }
+    }
+    private fun homeTrackMenu(song: Song) {
+        val actions=arrayOf("Play","Save / remove","Add to queue","Add to playlist","Download")
+        when(JOptionPane.showInputDialog(this,song.title,"Song",JOptionPane.PLAIN_MESSAGE,null,actions,actions[0]) as? String) {
+            "Play" -> playHomeTracks(listOf(song),0)
+            "Save / remove" -> { toggleSave(song); homeLikes.intValue=library.saved.size }
+            "Add to queue" -> { queue=queue+song; status.text="Queued ${song.title}" }
+            "Add to playlist" -> choosePlaylist(song)
+            "Download" -> download(song)
         }
-        val available = (downloadLibrary.saved + localLibrary.saved).filter { File(it.file).isFile }.distinctBy { it.id }
-        val recent = history.saved.asReversed().filter { !it.spoken && (!offline || it.file.isNotBlank() && File(it.file).isFile || available.any { a -> a.id == it.id }) }.distinctBy { it.id }.take(6)
-        section("Jump back in", recent.map { song -> song.title to { queue = recent; index = recent.indexOf(song); start(song) } })
-        section("Your library", listOf(
-            "Liked songs · ${library.saved.size}" to { showLibrary() },
-            "Your music · ${available.size}" to { show(available); pageTitle.text = "Your music" },
-            "Playlists" to { choosePlaylist() },
-            "Listening history" to { show(recent); pageTitle.text = "Listening history" }
-        ))
-        if (!offline) section("Made for you", listOf("Daily Mixes" to { mixes() }, "On Repeat" to { onRepeat() }, "Forgotten favourites" to { forgotten() }, "More like this" to { related() }, "UK top songs" to { chart() }, "Browse genres" to { discover() }))
-        section("Explore", listOf("Podcasts" to { spokenBrowse("Podcasts") }, "Audiobooks" to { spokenBrowse("Audiobooks") }, "Last Groove" to { recentSearches() }, "Recent collections" to { collectionHistory() }))
-        home.add(Box.createVerticalGlue())
+    }
+    private fun openHomeAlbum(album: OnlineAlbum) {
+        if(offline) { status.text="Collection unavailable offline"; return }
+        currentPlaylist=null; val req=++searchGeneration
+        io.submit {
+            val found=runCatching { music.albumTracks(album).map(Song::online) }
+            SwingUtilities.invokeLater { if(!closing && req==searchGeneration) found.onSuccess {
+                recentCollections.replace((recentCollections.saved.filterNot { row -> row.id==album.url }+Song(album.url,album.title,album.artist.orEmpty(),artwork=album.thumbnailUrl)).takeLast(50))
+                show(it); pageTitle.text=album.title
+            }.onFailure { status.text="Collection unavailable: ${it.message}" } }
+        }
+    }
+    private fun playHomeChart(chart: SpotifyCollection, save: Boolean) {
+        if(offline) return
+        if(save && JOptionPane.showConfirmDialog(this,"Download chart tracks you have permission to save?","Download",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION) return
+        val req=++searchGeneration
+        io.submit {
+            val tracks=runCatching { chart.tracks.mapNotNull { spotify.match(it)?.let(Song::online) } }
+            SwingUtilities.invokeLater { if(!closing && req==searchGeneration) tracks.onSuccess {
+                if(save && downloadsEnabled) it.forEach { song -> enqueueDownload(song) }
+                if(it.isNotEmpty()) playHomeTracks(it,0)
+            }.onFailure { status.text="Chart unavailable: ${it.message}" } }
+        }
+    }
+    private fun showHome() {
+        searchGeneration++; currentPlaylist=null; activeSpokenCollection=null
+        homeVisible=true; pageTitle.text="Home"; results.clearSelection()
+        val available=(downloadLibrary.saved+localLibrary.saved).filter { it.file.isNotBlank() && File(it.file).isFile }.map { it.id }.toSet()
+        homeRecent.value=history.saved.asReversed().filter { !it.spoken && (!offline || it.id in available) }.distinctBy { it.id }.take(50)
+        homeLikes.intValue=library.saved.size
+        syncSharedPlaylists(); updateSharedState()
+        homeCollections.value=if(offline) emptyList() else recentCollections.saved.asReversed().take(20).map { RecentCollection(it.id,it.title,"Album",it.artwork,emptyList(),source=it.id) }
+        homeHidden.value=runCatching { val a=org.json.JSONArray(preferences.get("hiddenHomeCards","[]")); (0 until a.length()).map { a.getString(it) }.toSet() }.getOrDefault(emptySet())
         (mainCards.layout as CardLayout).show(mainCards,"home")
-        home.revalidate(); home.repaint()
-        status.text = if (offline) "Offline mode · your local library" else "Discover music, podcasts and audiobooks."
+        status.text=if(offline) "Offline mode · your local library" else "Discover music, podcasts and audiobooks."
+        if(testMode || offline) { homeMixes.value=emptyList(); homeChart.value=null; homeDiscover.value=emptyList(); homeRelated.value=null; return }
+        if(homeLoading || System.currentTimeMillis()-homeLoadAt<600000) return
+        homeLoading=true
+        val seeds=com.groovio.app.ui.home.MixSelection.seeds(library.saved.filterNot { it.spoken }.map(::trackModel),homeRecent.value.map(::trackModel))
+        io.submit {
+            val personal=com.groovio.app.ui.home.MixSelection.diversify(seeds.mapIndexed { i,seed ->
+                PersonalMix("daily-${i+1}","Daily Mix ${i+1} — ${seed.artist ?: seed.title}",seed.title,
+                    runCatching { music.related(seed.mediaId.removePrefix("yt:")) }.getOrDefault(emptyList()))
+            })
+            val chart=runCatching { ChartDiscovery().ukChart() }.getOrNull()
+            val discovery=listOf("New music","Popular albums").mapNotNull { label ->
+                val albums=runCatching { music.searchAlbums(label).take(12) }.getOrDefault(emptyList())
+                if(albums.isEmpty()) null else DiscoverShelf(label,albums=albums)
+            }
+            SwingUtilities.invokeLater { if(!closing) {
+                homeLoading=false; homeLoadAt=System.currentTimeMillis()
+                if(!offline) { homeMixes.value=personal; homeChart.value=chart; homeDiscover.value=discovery; homeRelated.value=personal.firstOrNull()?.let { RelatedShelf(it.reason,it.tracks) } }
+            } }
+        }
     }
     fun verifyStartup() {
         check(testMode)

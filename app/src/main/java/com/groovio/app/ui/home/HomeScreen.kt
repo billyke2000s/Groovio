@@ -48,7 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.groovio.app.ui.player.GroovioArtwork
 import com.groovio.app.data.PlaylistSummary
 import com.groovio.app.data.TrackEntity
-import com.groovio.app.data.TrackMapping
+import com.groovio.app.data.onlineTrackEntity
 import com.groovio.app.online.OnlineAlbum
 import com.groovio.app.online.OnlineTrack
 import com.groovio.app.ui.browse.AlbumCard
@@ -102,6 +102,7 @@ fun HomeScreen(
     filter: String = "All",
     onFilter: (String) -> Unit = {},
     modifier: Modifier = Modifier,
+    localFilesLabel: String = "Phone files",
 ) {
     val homeCollections = visibleCollectionsForHome(recentCollections, filter)
     val firstRun = recent.isEmpty() && likedCount == 0 && playlists.isEmpty() && homeCollections.isEmpty()
@@ -109,7 +110,7 @@ fun HomeScreen(
         // Always-visible entry point in addition to the header folder icon.
         add(Tile("local-files", "Your music", Icons.Default.FolderOpen, null, onClick = onOpenFiles))
         homeCollections.filter {
-            HomeCardVisibility.visible(hiddenHomeCards, "quick", it.id)
+            HomeCardPolicy.visible(hiddenHomeCards, "quick", it.id)
         }.take(5).forEach { c ->
             add(Tile("collection:${c.id}", c.title, Icons.AutoMirrored.Filled.QueueMusic, c.artworkUri,
                 artworkUris = c.tracks.mapNotNull { it.artworkUri }.distinct().take(4),
@@ -118,7 +119,7 @@ fun HomeScreen(
         if (size < 6 && likedCount > 0 && none { it.key == "collection:liked" }) add(Tile("liked", "Liked songs", Icons.Default.Favorite, null, onClick = onOpenLiked))
         playlists.filter { p ->
             homeCollections.none { it.playlistId == p.id } &&
-                HomeCardVisibility.visible(hiddenHomeCards, "quick", "playlist:${p.id}")
+                HomeCardPolicy.visible(hiddenHomeCards, "quick", "playlist:${p.id}")
         }.take(6 - size).forEach { p ->
             val collection = com.groovio.app.data.RecentCollection(
                 "playlist:${p.id}", p.name, "Playlist", p.artworkUri, emptyList(), playlistId = p.id)
@@ -131,11 +132,7 @@ fun HomeScreen(
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.foundation.Image(
-                    androidx.compose.ui.res.painterResource(com.groovio.app.R.drawable.groovio_mark),
-                    contentDescription = "Groovio",
-                    modifier = Modifier.padding(end = 10.dp).size(30.dp),
-                )
+                GroovioHomeMark(Modifier.padding(end = 10.dp).size(30.dp))
                 Text(greeting(), fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 androidx.compose.material3.IconButton(onClick = onOpenFiles) {
                     Icon(Icons.Default.FolderOpen, "Your music and downloads")
@@ -158,7 +155,7 @@ fun HomeScreen(
         if (update != null) item { UpdateBanner(update, onUpdate) }
 
         // New users get the welcome card, then the discovery shelves below.
-        if (firstRun) item { Welcome(onSearch, onOpenFiles) }
+        if (firstRun) item { Welcome(onSearch, onOpenFiles, localFilesLabel) }
 
         // Two-column quick-access tiles.
         tiles.chunked(2).forEach { pair ->
@@ -172,7 +169,7 @@ fun HomeScreen(
         }
 
         val visibleJump = homeCollections.filter {
-            HomeCardVisibility.visible(hiddenHomeCards, "jump", it.id)
+            HomeCardPolicy.visible(hiddenHomeCards, "jump", it.id)
         }
         if (visibleJump.isNotEmpty()) {
             item { Shelf("Jump back in") }
@@ -190,7 +187,7 @@ fun HomeScreen(
         }
         if (personalMixes.isNotEmpty()) {
             personalMixes.filter {
-                HomeCardVisibility.visible(hiddenHomeCards, "mixes", "mix:${it.id}")
+                HomeCardPolicy.visible(hiddenHomeCards, "mixes", "mix:${it.id}")
             }.groupBy { when { it.title.startsWith("Daily Mix") -> "Made for you"; it.title == "Discovery mix" -> "Discover more"; else -> "Your top mixes" } }.forEach { (title, mixes) ->
             item { Shelf(title) }
             item {
@@ -199,7 +196,7 @@ fun HomeScreen(
                         Column {
                             val collection = com.groovio.app.data.RecentCollection(
                                 "mix:${mix.id}", mix.title, "Mix", mix.tracks.firstOrNull()?.thumbnailUrl,
-                                mix.tracks.map(TrackMapping::fromOnline))
+                                mix.tracks.map(::onlineTrackEntity))
                             SquareCard(mix.title, mix.reason, mix.tracks.firstOrNull()?.thumbnailUrl, false,
                                 onLongClick = { onPlaylistLongPress(collection, "mixes") },
                                 artworkUris = mix.tracks.mapNotNull { it.thumbnailUrl }.distinct().take(4)) { onOpenMix(mix) }
@@ -217,7 +214,7 @@ fun HomeScreen(
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     itemsIndexed(mix.tracks, key = { _, t -> t.id }) { i, t ->
                         SquareCard(t.title, t.artist, t.thumbnailUrl, currentMediaId == "yt:${t.id}",
-                            onLongClick = { onMore(com.groovio.app.data.TrackMapping.fromOnline(t)) }) { onPlayRelated(mix.tracks, i) }
+                            onLongClick = { onMore(onlineTrackEntity(t)) }) { onPlayRelated(mix.tracks, i) }
                     }
                 }
             }
@@ -229,13 +226,13 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     itemsIndexed(related.tracks, key = { _, t -> "rel" + t.id }) { i, t ->
                         SquareCard(t.title, t.artist, t.thumbnailUrl, currentMediaId == "yt:${t.id}",
-                            onLongClick = { onMore(TrackMapping.fromOnline(t)) }) { onPlayRelated(related.tracks, i) }
+                            onLongClick = { onMore(onlineTrackEntity(t)) }) { onPlayRelated(related.tracks, i) }
                     }
                 }
             }
         }
         val visiblePlaylists = playlists.filter {
-            HomeCardVisibility.visible(hiddenHomeCards, "playlists", "playlist:${it.id}")
+            HomeCardPolicy.visible(hiddenHomeCards, "playlists", "playlist:${it.id}")
         }
         if (visiblePlaylists.isNotEmpty()) {
             item { Shelf("Your playlists") }
@@ -263,7 +260,7 @@ fun HomeScreen(
                     } else {
                         itemsIndexed(shelf.tracks, key = { _, t -> t.id }) { i, t ->
                             SquareCard(t.title, t.artist, t.thumbnailUrl, currentMediaId == "yt:${t.id}",
-                                onLongClick = { onMore(TrackMapping.fromOnline(t)) }) { onPlayRelated(shelf.tracks, i) }
+                                onLongClick = { onMore(onlineTrackEntity(t)) }) { onPlayRelated(shelf.tracks, i) }
                         }
                     }
                 }
@@ -285,7 +282,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun Welcome(onSearch: () -> Unit, onOpenFiles: () -> Unit) {
+private fun Welcome(onSearch: () -> Unit, onOpenFiles: () -> Unit, localFilesLabel: String) {
     Column(
         Modifier.fillMaxWidth().padding(16.dp)
             .background(GroovioColors.Surface, RoundedCornerShape(12.dp)).padding(20.dp),
@@ -301,7 +298,7 @@ private fun Welcome(onSearch: () -> Unit, onOpenFiles: () -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 Text("Search")
             }
-            OutlinedButton(onClick = onOpenFiles) { Text("Phone files") }
+            OutlinedButton(onClick = onOpenFiles) { Text(localFilesLabel) }
         }
     }
 }
