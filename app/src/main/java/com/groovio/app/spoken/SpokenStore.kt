@@ -7,10 +7,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class SpokenCollection(val album: com.groovio.app.online.OnlineAlbum, val kind: String, val tracks: List<OnlineTrack>)
-
-data class SpokenItem(val track: OnlineTrack, val kind: String, val positionMs: Long = 0, val inLibrary: Boolean = true)
-
 /** Separate spoken-content library and progress; music history stays music. */
 class SpokenStore(context: Context) {
     private val prefs = context.getSharedPreferences("spoken_library", Context.MODE_PRIVATE)

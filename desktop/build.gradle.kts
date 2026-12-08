@@ -21,7 +21,11 @@ kotlin {
             "com/groovio/app/data/RecentCollection.kt", "com/groovio/app/data/OnlineTrackMapping.kt", "com/groovio/app/update/AvailableUpdate.kt",
             "com/groovio/app/playback/PlayerUiState.kt", "com/groovio/app/playback/SleepTimer.kt",
             "com/groovio/app/playback/SleepTimerController.kt", "com/groovio/app/playback/SpotifyImportProgress.kt",
-            "com/groovio/app/ui/search/SearchController.kt", "com/groovio/app/ui/search/SharedSearchScreen.kt"
+            "com/groovio/app/ui/search/SearchController.kt", "com/groovio/app/ui/search/SharedSearchScreen.kt",
+            "com/groovio/app/ui/GroovioBottomBar.kt", "com/groovio/app/ui/DesktopBackHandler.kt",
+            "com/groovio/app/ui/library/LibraryScreen.kt", "com/groovio/app/ui/library/LibraryUiModel.kt",
+            "com/groovio/app/ui/library/SharedDownloadCollectionButton.kt", "com/groovio/app/ui/library/DesktopDownloadCollectionButton.kt",
+            "com/groovio/app/ui/browse/CollectionDetailScreen.kt", "com/groovio/app/spoken/SpokenModels.kt"
         )
         kotlin.include("com/groovio/desktop/**", "com/groovio/app/online/DesktopYouTubeAccount.kt")
         kotlin.include("com/groovio/app/lyrics/LyricsRepository.kt", "com/groovio/app/playback/EqualizerPresets.kt", "com/groovio/app/offline/AudioTransfer.kt")

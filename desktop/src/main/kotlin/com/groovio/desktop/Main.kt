@@ -8,6 +8,16 @@ import com.groovio.app.data.PlaylistSummary
 import com.groovio.app.data.TrackEntity
 import com.groovio.app.data.RecentCollection
 import com.groovio.app.ui.home.HomeScreen
+import com.groovio.app.ui.GroovioBottomBar
+import com.groovio.app.ui.Tab
+import com.groovio.app.ui.library.*
+import com.groovio.app.ui.browse.CollectionDetailScreen
+import com.groovio.app.data.PlaylistItem
+import com.groovio.app.spoken.SpokenCollection
+import com.groovio.app.spoken.SpokenItem
+import kotlinx.coroutines.flow.Flow
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import com.groovio.app.ui.home.HomeCardPolicy
 import com.groovio.app.ui.home.PersonalMix
 import com.groovio.app.ui.home.RelatedShelf
@@ -139,6 +149,23 @@ private fun uiDefaults() {
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 private class Desktop(private val factory: MediaPlayerFactory, private val testMode: Boolean = false, private val safeMode: Boolean = false) : JFrame("Groovio") {
+    private val nativePage = mutableStateOf("home")
+    private var priorPage = "home"
+    private val nativeLibraryView = mutableStateOf(LibraryView.ROOT)
+    private val nativeTracks = mutableStateOf<List<Song>>(emptyList())
+    private val nativeTitle = mutableStateOf("Music")
+    private val nativeStatus = mutableStateOf("")
+    private var nativePanel: ComposePanel? = null
+    private val libraryLikes = MutableStateFlow<List<TrackEntity>>(emptyList())
+    private val libraryRecent = MutableStateFlow<List<TrackEntity>>(emptyList())
+    private val libraryLists = MutableStateFlow<List<PlaylistSummary>>(emptyList())
+    private val libraryRepeat = MutableStateFlow<List<TrackEntity>>(emptyList())
+    private val libraryForgotten = MutableStateFlow<List<TrackEntity>>(emptyList())
+    private val libraryCollections = MutableStateFlow<List<RecentCollection>>(emptyList())
+    private val libraryFollowed = MutableStateFlow<List<SpokenCollection>>(emptyList())
+    private val librarySavedSpoken = MutableStateFlow<List<SpokenItem>>(emptyList())
+    private val playlistRows = MutableStateFlow<Map<Long,List<PlaylistItem>>>(emptyMap())
+    private val collectionDownloads = mutableStateOf(CollectionDownloadState())
     private val homeComposed = java.util.concurrent.atomic.AtomicBoolean(false)
     private val searchComposed = java.util.concurrent.atomic.AtomicBoolean(false)
     private val miniComposed = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -395,15 +422,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                 add(JLabel(listOfNotNull(if (saved) "Offline" else null, song.duration?.let { time(it) }).joinToString(" · ")).apply { foreground = Color(175,175,185) },BorderLayout.EAST)
             }
         }
-        if (!safeMode) {
-            StartupLog.note("Creating Compose Home panel")
-            val host=ComposePanel(); homePanel=host
-            home.add(host,BorderLayout.CENTER)
-            host.setContent {
-                GroovioTheme { CompositionLocalProvider(LocalDesktopArt provides sharedArtPolicy.value) { sharedHomeContent() } }
-                SideEffect { homeComposed.set(true) }
-            }
-        } else {
+        if (safeMode) {
             home.add(JPanel(GridLayout(0,2,8,8)).apply {
                 add(button("Search music") { search.requestFocusInWindow() })
                 add(button("Liked songs") { showLibrary() })
@@ -420,15 +439,6 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
         }
         mainCards.add(home,"home")
         mainCards.add(JScrollPane(results),"tracks")
-        if (!safeMode) {
-            StartupLog.note("Creating Compose search panel")
-            val host=ComposePanel(); searchPanel=host
-            host.setContent {
-                GroovioTheme { CompositionLocalProvider(LocalDesktopArt provides sharedArtPolicy.value) { sharedSearchContent() } }
-                SideEffect { searchComposed.set(true) }
-            }
-            mainCards.add(host,"search")
-        }
         center.add(mainCards, BorderLayout.CENTER)
         center.add(JPanel(BorderLayout(8, 4)).apply {
             add(status, BorderLayout.NORTH)
@@ -462,23 +472,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
             }, BorderLayout.SOUTH)
         }
         for (check in listOf(shuffle)) { check.foreground = textColor; check.background = panel }
-        root.add(JPanel(BorderLayout(0,6)).apply {
-            add(controls,BorderLayout.CENTER)
-            if (!safeMode) {
-                StartupLog.note("Creating Compose mini player")
-                val host = ComposePanel().apply { preferredSize = Dimension(500,66) }
-                miniPanel = host
-                host.setContent {
-                    GroovioTheme {
-                        CompositionLocalProvider(LocalDesktopArt provides sharedArtPolicy.value) {
-                            if (sharedState.value.hasItem) MiniPlayer(sharedState.value, sharedPosition.longValue, { showFullPlayer() }, { play.doClick() }, { move(1) }, { move(-1) })
-                        }
-                    }
-                    SideEffect { miniComposed.set(true) }
-                }
-                add(host,BorderLayout.SOUTH)
-            }
-        }, BorderLayout.SOUTH)
+        root.add(controls,BorderLayout.SOUTH)
         play.addActionListener {
             if (resolving) { stop() }
             else if (player.status().isPlaying) player.controls().pause()
@@ -548,10 +542,27 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
             results.selectedIndex = index
             loadArt(current!!)
         }
-        val shortcutKeys = mapOf("ctrl SPACE" to { play.doClick() }, "ctrl RIGHT" to { move(1) }, "ctrl LEFT" to { move(-1) }, "ctrl F" to { search.requestFocusInWindow(); Unit }, "ctrl L" to { lyrics() })
+        val shortcutKeys = mapOf("ESCAPE" to { nativeBack() }, "ctrl SPACE" to { play.doClick() }, "ctrl RIGHT" to { move(1) }, "ctrl LEFT" to { move(-1) }, "ctrl F" to { search.requestFocusInWindow(); Unit }, "ctrl L" to { lyrics() })
         shortcutKeys.forEach { (key, action) ->
             rootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(key), key)
             rootPane.actionMap.put(key, object : AbstractAction() { override fun actionPerformed(e: ActionEvent) { action() } })
+        }
+        if (!safeMode) {
+            // Only one visible host. Existing Swing fields remain private platform adapters;
+            // the previous navigation, toolbar and transport panel are not attached to the window.
+            val host=ComposePanel()
+            nativePanel=host
+            contentPane=host
+            pageTitle.addPropertyChangeListener("text") { nativeTitle.value=pageTitle.text }
+            status.addPropertyChangeListener("text") { nativeStatus.value=status.text }
+            host.setContent {
+                GroovioTheme {
+                    CompositionLocalProvider(LocalDesktopArt provides sharedArtPolicy.value,
+                        LocalCollectionDownloads provides collectionDownloads.value) {
+                        NativeApp()
+                    }
+                }
+            }
         }
         showHome()
         if (!testMode) timer.start()
@@ -561,15 +572,16 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
         isFocusPainted = false; addActionListener { action() }
     }
     private fun show(items: List<Song>) {
-        homeVisible = false; pageTitle.text = "Music"; (mainCards.layout as CardLayout).show(mainCards,"tracks")
+        homeVisible = false; pageTitle.text = "Music"; nativePage.value="tracks"; nativeTracks.value=items.toList(); (mainCards.layout as CardLayout).show(mainCards,"tracks")
         activeSpokenCollection = null
         currentDownloadView = false; queueView = false
         songs.clear(); items.forEach(songs::addElement)
         if (songs.size() > 0) results.selectedIndex = 0
     }
-    private fun showLibrary() { currentPlaylist = null; searchGeneration++; show(library.saved.toList()); status.text = "${songs.size()} saved songs" }
+    private fun showLibrary() { currentPlaylist = null; searchGeneration++; if(!safeMode) { refreshLibraryUi(); nativeLibraryView.value=LibraryView.LIKED; nativePage.value="library" } else show(library.saved.toList()); status.text = "${library.saved.size} saved songs" }
     private fun toggleSave(song: Song) {
         runCatching { library.toggle(song) }.onSuccess {
+            refreshLibraryUi()
             status.text = if (library.saved.any { it.id == song.id && it.file == song.file }) "Saved: ${song.title}" else "Removed: ${song.title}"
         }.onFailure { status.text = "Could not save library: " + (it.message ?: "I/O error") }
     }
@@ -1296,7 +1308,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     }
     private fun shutdown() {
         if (closing) return
-        persistPlayback(); closeVideo(false); closeVisual(); fullTimer?.stop(); fullPlayer?.dispose(); sharedWindow?.dispose(); miniPanel?.dispose(); homePanel?.dispose(); searchPanel?.dispose(); searchScope.cancel(); closing = true; generation++; searchGeneration++
+        persistPlayback(); closeVideo(false); closeVisual(); fullTimer?.stop(); fullPlayer?.dispose(); sharedWindow?.dispose(); miniPanel?.dispose(); homePanel?.dispose(); searchPanel?.dispose(); nativePanel?.dispose(); searchScope.cancel(); closing = true; generation++; searchGeneration++
         timer.stop(); lyricTimer?.stop(); lyricDialog?.dispose(); downloadJobs.values.forEach { it.cancelled = true; it.future?.cancel(true) }; downloadExecutor.shutdownNow(); io.shutdownNow()
         trayIcon?.let { SystemTray.getSystemTray().remove(it) }; trayIcon = null
         mediaSession?.close(); mediaSession = null
@@ -1307,7 +1319,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
         if(safeMode) { search.requestFocusInWindow(); return }
         homeVisible=true; currentPlaylist=null; pageTitle.text="Search"; results.clearSelection(); searchGeneration++
         searchOffline.value=offline; searchRefresh.value++
-        (mainCards.layout as CardLayout).show(mainCards,"search")
+        nativePage.value="search"; (mainCards.layout as CardLayout).show(mainCards,"search")
     }
     @Composable
     private fun sharedSearchContent() {
@@ -1423,14 +1435,14 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     }
     private fun showHome() {
         searchGeneration++; currentPlaylist=null; activeSpokenCollection=null
-        homeVisible=true; pageTitle.text="Home"; results.clearSelection()
+        nativePage.value="home"; homeVisible=true; pageTitle.text="Home"; results.clearSelection()
         val available=(downloadLibrary.saved+localLibrary.saved).filter { it.file.isNotBlank() && File(it.file).isFile }.map { it.id }.toSet()
         homeRecent.value=history.saved.asReversed().filter { !it.spoken && (!offline || it.id in available) }.distinctBy { it.id }.take(50)
         homeLikes.intValue=library.saved.size
         syncSharedPlaylists(); updateSharedState()
         homeCollections.value=if(offline) emptyList() else recentCollections.saved.asReversed().take(20).map { RecentCollection(it.id,it.title,"Album",it.artwork,emptyList(),source=it.id) }
         homeHidden.value=runCatching { val a=org.json.JSONArray(preferences.get("hiddenHomeCards","[]")); (0 until a.length()).map { a.getString(it) }.toSet() }.getOrDefault(emptySet())
-        (mainCards.layout as CardLayout).show(mainCards,"home")
+        refreshLibraryUi(); (mainCards.layout as CardLayout).show(mainCards,"home")
         status.text=if(safeMode) "Compatibility mode · use Check updates to recover. Your library is unchanged." else if(offline) "Offline mode · your local library" else "Discover music, podcasts and audiobooks."
         if(testMode || offline || safeMode) { homeMixes.value=emptyList(); homeChart.value=null; homeDiscover.value=emptyList(); homeRelated.value=null; return }
         if(homeLoading || System.currentTimeMillis()-homeLoadAt<600000) return
@@ -1454,7 +1466,8 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     }
     fun verifyStartup() {
         check(testMode)
-        check(mainCards.componentCount == if(safeMode) 2 else 3)
+        check(mainCards.componentCount == 2)
+        check(safeMode || contentPane === nativePanel)
         check(homeVisible)
         val song = Song("abcdefghijk","UI smoke test","Groovio")
         show(listOf(song))
@@ -1758,6 +1771,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
             queue = queue.mapIndexed { i,t -> QueueEntry(i,t.title,t.artist) }, upcomingIndices = order.drop((order.indexOf(index)+1).coerceAtLeast(0)),
             currentIndex = index, currentMediaId = song?.id)
         sharedPosition.longValue = player.status().time().coerceAtLeast(0)
+        collectionDownloads.value=CollectionDownloadState(downloadsEnabled,offline,downloadLibrary.saved.filter { File(it.file).isFile }.map { "yt:${it.id}" }.toSet(),downloadJobs.values.filter { it.state in listOf("Queued","Downloading") }.associate { "yt:${it.song.id}" to it.progress },::enqueueStoredCollection)
         sharedLiked.value = song!=null && library.saved.any { it.id==song.id }
         sharedArtPolicy.value = DesktopArtPolicy(File(dataDir,"artwork"),offline,networkUnmetered || highResolutionArt)
         if(searchOffline.value != offline) { searchOffline.value=offline; searchRefresh.value++ }
@@ -1765,15 +1779,10 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     private fun showFullPlayer() {
         if (current == null) { status.text = "Select a song first"; return }
         if(safeMode) { showLegacyLandscapePlayer(); return }
-        sharedWindow?.let { if (it.isDisplayable) { it.toFront(); return } }
-        syncSharedPlaylists(); updateSharedState()
-        val dialog = JDialog(this,"Groovio — Now playing",false)
-        dialog.setIconImage(WindowsBrand.image(64))
-        val host = ComposePanel()
-        sharedWindow = dialog
-        host.setContent {
-            GroovioTheme {
-                CompositionLocalProvider(LocalDesktopArt provides sharedArtPolicy.value) {
+        priorPage=nativePage.value; syncSharedPlaylists(); updateSharedState(); nativePage.value="player"
+    }
+    @Composable
+    private fun NativePlayer() {
                     var queueOpen by remember { mutableStateOf(false) }
                     val sleep by sharedSleep.state.collectAsState()
                     Column(Modifier.fillMaxSize().background(GroovioColors.Background)) {
@@ -1795,7 +1804,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                                     }
                                 })
                             else SharedPlayerScreen(
-                                state = sharedState.value, positionMs = sharedPosition.longValue, onCollapse = { dialog.dispose() },
+                                state = sharedState.value, positionMs = sharedPosition.longValue, onCollapse = { nativePage.value=priorPage },
                                 onOpenQueue = { queueOpen = true }, onTogglePlay = { play.doClick() },
                                 onSeek = { if (player.status().isSeekable) player.controls().setTime(it) },
                                 onNext = { move(1) }, onPrevious = { move(-1) },
@@ -1808,7 +1817,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                                     val valid = name.trim().takeIf { it.matches(Regex("[a-zA-Z0-9 _-]{1,80}")) }
                                     if (valid != null) Library(File(playlists,"$valid.properties")).add(song)
                                 }; syncSharedPlaylists() },
-                                onOpenArtist = { artist -> search.text=artist; mode.selectedIndex=4; runSearch(); dialog.dispose() },
+                                onOpenArtist = { artist -> search.text=artist; mode.selectedIndex=4; runSearch() },
                                 sleepTimer = sleep, onSetSleepTimer = { sleepAt=0; sharedSleep.set(it) },
                                 onSetSpeed = { speed -> spokenSpeed=speed; player.controls().setRate(speed); preferences.putFloat("spokenSpeed",speed) },
                                 onOpenOutput = { selectOutput() },
@@ -1826,12 +1835,114 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                                     } }) })
                         }
                     }
+    }
+    private fun enqueueStoredCollection(tracks:List<TrackEntity>) {
+        if(offline || !downloadsEnabled) return
+        if(JOptionPane.showConfirmDialog(this,"Save recordings you have permission to download?","Download",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION) return
+        tracks.filter { it.mediaId.startsWith("yt:") }.map(::songFromModel).forEach { enqueueDownload(it) }
+    }
+    private fun refreshLibraryUi() {
+        syncSharedPlaylists()
+        val musicHistory=history.saved.filterNot { it.spoken }
+        libraryLikes.value=library.saved.map(::trackModel)
+        homeLikes.intValue=libraryLikes.value.size
+        libraryRecent.value=musicHistory.asReversed().distinctBy { it.id }.take(50).map(::trackModel)
+        libraryLists.value=sharedPlaylists.value
+        val cutoff=System.currentTimeMillis()-30L*24*60*60*1000
+        val recent=musicHistory.filter { (it.playedAt?:0)>=cutoff }
+        libraryRepeat.value=recent.groupBy { it.id }.values.sortedByDescending { it.size }.take(50).map { trackModel(it.last()) }
+        val played=recent.map { it.id }.toSet()
+        libraryForgotten.value=library.saved.filter { it.id !in played }.take(50).map(::trackModel)
+        libraryCollections.value=homeCollections.value
+        playlistRows.value=playlistFiles().mapIndexed { i,file ->
+            i.toLong() to Library(file).saved.mapIndexed { n,song -> PlaylistItem(n,trackModel(song)) }
+        }.toMap()
+        libraryFollowed.value=spokenCollections.saved.map { c ->
+            SpokenCollection(OnlineAlbum(c.id,c.title,null,c.artwork,"Playlist"),c.spokenType?:c.artist,spokenCache(c).saved.map { OnlineTrack(it.id,it.title,it.artist,it.duration,it.artwork) })
+        }
+        librarySavedSpoken.value=followed.saved.map { song ->
+            SpokenItem(OnlineTrack(song.id,song.title,song.artist,song.duration,song.artwork),song.spokenType?:"Podcasts",preferences.getLong("spoken.${song.id}",0))
+        }
+    }
+    private val nativeLibraryModel: LibraryUiModel by lazy {
+        object:LibraryUiModel {
+            override val favourites=libraryLikes
+            override val recent=libraryRecent
+            override val playlists=libraryLists
+            override val onRepeat=libraryRepeat
+            override val forgottenFavourites=libraryForgotten
+            override val recentCollections=libraryCollections
+            override val followed=libraryFollowed
+            override val savedSpoken=librarySavedSpoken
+            override fun openSpoken(url:String) { spokenCollections.saved.firstOrNull { it.id==url }?.let(::openSpokenCollection) }
+            override fun playlistName(id:Long):Flow<String?> = libraryLists.map { list -> list.firstOrNull { it.id==id }?.name }
+            override fun playlistItems(id:Long):Flow<List<PlaylistItem>> = playlistRows.map { it[id].orEmpty() }
+            override fun createPlaylist(name:String) {
+                val n=name.trim().takeIf { it.matches(Regex("[a-zA-Z0-9 _-]{1,80}")) }?:return
+                val target=File(this@Desktop.playlists,"$n.properties")
+                if(!target.exists()) Library(target).replace(emptyList())
+                refreshLibraryUi()
+            }
+            override fun renamePlaylist(id:Long,name:String) {
+                val old=playlistFiles().getOrNull(id.toInt())?:return
+                val n=name.trim().takeIf { it.matches(Regex("[a-zA-Z0-9 _-]{1,80}")) }?:return
+                val target=File(this@Desktop.playlists,"$n.properties")
+                if(!target.exists() && old.renameTo(target)) nativeLibraryView.value=LibraryView.ROOT
+                refreshLibraryUi()
+            }
+            override fun deletePlaylist(id:Long) { playlistFiles().getOrNull(id.toInt())?.delete(); refreshLibraryUi() }
+            override fun removeFromPlaylist(id:Long,position:Int) {
+                playlistFiles().getOrNull(id.toInt())?.let { file ->
+                    val store=Library(file); if(position in store.saved.indices) store.replace(store.saved.filterIndexed { i,_ -> i!=position })
+                };refreshLibraryUi()
+            }
+            override fun unlike(track:TrackEntity) { val song=songFromModel(track); library.replace(library.saved.filterNot { it.id==song.id }); refreshLibraryUi() }
+        }
+    }
+    private fun openNativeLibrary() {
+        refreshLibraryUi(); nativeLibraryView.value=LibraryView.ROOT;nativePage.value="library"
+    }
+    private fun nativeBack() {
+        when(nativePage.value) {
+            "player" -> nativePage.value=priorPage
+            "library" -> if(nativeLibraryView.value!=LibraryView.ROOT) nativeLibraryView.value=LibraryView.ROOT else showHome()
+            else -> showHome()
+        }
+    }
+    @Composable
+    private fun NativeApp() {
+        var create by remember { mutableStateOf(false) }
+        val page=nativePage.value
+        Column(Modifier.fillMaxSize().background(GroovioColors.Background)) {
+            ComposeBox(Modifier.weight(1f).fillMaxWidth()) {
+                when(page) {
+                    "home" -> { sharedHomeContent(); SideEffect { homeComposed.set(true) } }
+                    "search" -> { sharedSearchContent(); SideEffect { searchComposed.set(true) } }
+                    "library" -> LibraryScreen(nativeLibraryModel,nativeLibraryView.value,{nativeLibraryView.value=it},
+                        sharedState.value.currentMediaId?.let { "yt:$it" },
+                        onPlay={ tracks,i -> playHomeTracks(tracks.map(::songFromModel),i) },onMore={homeTrackMenu(songFromModel(it))},
+                        versionName="Windows",onCheckUpdates={checkUpdates()},onOpenDownloads={show(downloadLibrary.saved);currentDownloadView=true;pageTitle.text="Downloads"},
+                        onOpenFiles={showLocalHome()},onOpenSpoken={if(nativePage.value=="library") spokenBrowse(it)},onOpenArtist={search.text=it;mode.selectedIndex=4;runSearch()},
+                        onSearch={openSharedSearch()},onOpenCollection={c -> if(c.playlistId!=null) openHomePlaylist(c.playlistId) else if(c.tracks.isNotEmpty()) {show(c.tracks.map(::songFromModel));pageTitle.text=c.title} else c.source?.let {openHomeAlbum(OnlineAlbum(it,c.title,null,c.artworkUri,c.kind))}},
+                        onLongPressCollection={ c -> if(c.playlistId!=null) {openHomePlaylist(c.playlistId);collectionActions()} else if(c.tracks.isNotEmpty()){show(c.tracks.map(::songFromModel));collectionActions()} })
+                    "tracks" -> {
+                        val tracks=nativeTracks.value.map(::trackModel)
+                        val collection=RecentCollection("desktop-collection",nativeTitle.value,"Playlist",tracks.firstOrNull()?.artworkUri,tracks)
+                        CollectionDetailScreen(collection,tracks,sharedState.value.currentMediaId?.let { "yt:$it" },
+                            onBack={nativeBack()},onPlay={_,i -> playHomeTracks(nativeTracks.value,i)},onMore={track -> homeTrackMenu(songFromModel(track))},
+                            onOptions={collectionActions()})
+                    }
+                    "player" -> NativePlayer()
                 }
             }
+            if(page!="player" && page!="search") {
+                GroovioBottomBar(sharedState.value,sharedPosition.longValue,if(page=="library") Tab.LIBRARY else Tab.HOME,
+                    { tab -> when(tab) {Tab.HOME->showHome();Tab.SEARCH->openSharedSearch();Tab.LIBRARY->openNativeLibrary();Tab.CREATE->create=true} },
+                    {showFullPlayer()},{play.doClick()},{move(1)},{move(-1)})
+                SideEffect { miniComposed.set(true) }
+            }
         }
-        dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-        dialog.addWindowListener(object : WindowAdapter() { override fun windowClosed(e: WindowEvent) { host.dispose(); if(sharedWindow===dialog) sharedWindow=null } })
-        dialog.add(host); dialog.setSize(480,880); dialog.setLocationRelativeTo(this); dialog.isVisible=true
+        if(create) PlaylistNameDialog("New playlist",confirmLabel="Create",onConfirm={nativeLibraryModel.createPlaylist(it);openNativeLibrary()},onDismiss={create=false})
     }
     private fun showLegacyLandscapePlayer() {
         fullPlayer?.let { if (it.isDisplayable) { it.isVisible = true; it.toFront(); return } }
@@ -1998,7 +2109,7 @@ fun main(args: Array<String>) {
             } finally { SwingUtilities.invokeAndWait { app.finishStartupTest() } }
             kotlin.system.exitProcess(0)
         }
-        val safe = "--safe-mode" in args || (!postUpdate && StartupLog.previousStartupFailed())
+        val safe = "--safe-mode" in args
         StartupLog.beginStartup()
         StartupLog.note("Starting Groovio, compatibility mode=$safe")
         SwingUtilities.invokeLater {
@@ -2017,7 +2128,7 @@ fun main(args: Array<String>) {
                         timer.stop()
                         StartupLog.note("Compose startup failed to become ready")
                         if(!safe) {
-                            JOptionPane.showMessageDialog(null,"Groovio could not initialise its interface. Reopen it for compatibility mode. Logs: "+StartupLog.file.absolutePath,"Groovio",JOptionPane.ERROR_MESSAGE)
+                            JOptionPane.showMessageDialog(null,"Groovio could not initialise its interface. Launch with --safe-mode for compatibility mode. Logs: "+StartupLog.file.absolutePath,"Groovio",JOptionPane.ERROR_MESSAGE)
                             kotlin.system.exitProcess(1)
                         }
                     }

@@ -90,12 +90,6 @@ private object Routes {
     const val YOUTUBE_SIGN_IN = "youtube_sign_in"
 }
 
-private enum class Tab(val label: String, val icon: ImageVector) {
-    HOME("Home", Icons.Default.Home),
-    SEARCH("Search", Icons.Default.Search),
-    LIBRARY("Your Library", Icons.Default.LibraryMusic),
-    CREATE("Create", Icons.Default.Add),
-}
 
 @Composable
 fun GroovioApp(
@@ -361,38 +355,9 @@ fun GroovioApp(
                         }
                     }
                 }
-                AnimatedVisibility(
-                    visible = state.hasItem,
-                    enter = slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(190)),
-                    exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 2 } + fadeOut(tween(150)),
-                ) {
-                    MiniPlayer(
-                        state = state,
-                        positionMs = position,
-                        onOpen = { nav.navigate(Routes.PLAYER) { launchSingleTop = true } },
-                        onTogglePlay = vm::togglePlay,
-                        onNext = vm::next,
-                        onPrevious = vm::previous,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-                NavigationBar(containerColor = GroovioColors.Background) {
-                    Tab.entries.forEach { t ->
-                        NavigationBarItem(
-                            selected = tab == t,
-                            onClick = { selectTab(t) },
-                            icon = { Icon(t.icon, contentDescription = null) },
-                            label = { Text(t.label) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = GroovioColors.Text,
-                                selectedTextColor = GroovioColors.Text,
-                                indicatorColor = GroovioColors.SurfaceHigh,
-                                unselectedIconColor = GroovioColors.TextMuted,
-                                unselectedTextColor = GroovioColors.TextMuted,
-                            ),
-                        )
-                    }
-                }
+                GroovioBottomBar(state, position, tab, ::selectTab,
+                    { nav.navigate(Routes.PLAYER) { launchSingleTop = true } },
+                    vm::togglePlay, vm::next, vm::previous)
             }
         }
         composable(

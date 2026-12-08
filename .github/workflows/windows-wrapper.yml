@@ -1,13 +1,5 @@
-name: Windows Android APK wrapper
+name: Optional Android APK wrapper (manual only)
 on:
-  push:
-    branches: [main, experimental]
-    paths:
-      - 'app/**'
-      - 'windows-wrapper/**'
-      - '.github/workflows/windows-wrapper.yml'
-      - 'gradle/**'
-      - '*.gradle.kts'
   workflow_dispatch:
     inputs:
       publish:

@@ -57,45 +57,6 @@ fun DownloadCollectionButton(tracks: List<TrackEntity>, onPlay: () -> Unit) {
     val determinate = active.any { it.progress.getInt("percent", 0) > 0 }
     val progress = if (active.isEmpty()) 0f else
         active.map { it.progress.getInt("percent", 0).coerceIn(0, 100) }.average().toFloat() / 100f
-    val smoothProgress by animateFloatAsState(progress, tween(240, easing = FastOutSlowInEasing),
-        label = "Download progress")
-    val label = when (state) {
-        "downloading" -> "Downloading playlist"
-        "saved" -> "Downloaded — play"
-        else -> "Download and play"
-    }
-    OutlinedIconButton(
-        onClick = {
-            when {
-                allSaved -> onPlay()
-                online && !offlineOnly && !downloading -> {
-                    app.downloads.enqueue(tracks)
-                    onPlay()
-                }
-            }
-        },
-        enabled = state == "saved" || (!downloading && online && !offlineOnly),
-        modifier = Modifier.size(48.dp),
-        border = BorderStroke(1.dp, GroovioColors.TextMuted),
-        colors = IconButtonDefaults.outlinedIconButtonColors(contentColor = GroovioColors.Accent),
-    ) {
-        Crossfade(targetState = state, animationSpec = tween(200), label = "Download state") { shown ->
-            when (shown) {
-                "downloading" -> {
-                    if (determinate) {
-                        CircularProgressIndicator(progress = { smoothProgress },
-                            modifier = Modifier.size(27.dp), color = GroovioColors.Accent,
-                            strokeWidth = 2.5.dp)
-                    } else {
-                        CircularProgressIndicator(modifier = Modifier.size(27.dp),
-                            color = GroovioColors.Accent, strokeWidth = 2.5.dp)
-                    }
-                }
-                "saved" -> Icon(Icons.Default.Check, contentDescription = label,
-                    modifier = Modifier.size(24.dp))
-                else -> Icon(Icons.Default.Download, contentDescription = label,
-                    modifier = Modifier.size(24.dp))
-            }
-        }
-    }
+    SharedDownloadCollectionButton(state,allSaved,downloading,determinate,progress,online,offlineOnly,
+        enqueue={ app.downloads.enqueue(tracks) },onPlay=onPlay)
 }
