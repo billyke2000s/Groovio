@@ -6,7 +6,7 @@ kotlin {
     jvmToolchain(17)
     sourceSets.main {
         kotlin.srcDir("../app/src/main/java")
-        kotlin.include("com/groovio/desktop/**")
+        kotlin.include("com/groovio/desktop/**", "com/groovio/app/online/DesktopYouTubeAccount.kt")
         kotlin.include("com/groovio/app/lyrics/LyricsRepository.kt", "com/groovio/app/playback/EqualizerPresets.kt", "com/groovio/app/offline/AudioTransfer.kt")
         listOf("NewPipeDownloader", "YouTubeMusic", "InnertubeAudio", "StreamSelector",
             "StreamProbe", "StreamUserAgents", "MuxedAudioFallback", "YouTubeErrors",

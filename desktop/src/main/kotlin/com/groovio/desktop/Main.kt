@@ -41,7 +41,7 @@ internal class Library(private val file: File) {
             val count = p.getProperty("count", "0").toInt().coerceIn(0, 100000)
             repeat(count) { i ->
                 val id = p.getProperty("$i.id") ?: return@repeat
-                saved += Song(id, p.getProperty("$i.title", id), p.getProperty("$i.artist", ""), p.getProperty("$i.file", ""), p.getProperty("$i.duration")?.toLongOrNull(), p.getProperty("$i.artwork"), p.getProperty("$i.spoken") == "true")
+                saved += Song(id, p.getProperty("$i.title", id), p.getProperty("$i.artist", ""), p.getProperty("$i.file", ""), p.getProperty("$i.duration")?.toLongOrNull(), p.getProperty("$i.artwork")?.takeIf { it.isNotBlank() }, p.getProperty("$i.spoken") == "true")
             }
         }
     }
@@ -100,8 +100,8 @@ private fun uiDefaults() {
 
 private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio") {
     private val player = factory.mediaPlayers().newMediaPlayer()
-    private var offline = false
-    private var dataSaver = false
+    @Volatile private var offline = false
+    @Volatile private var dataSaver = false
     private val music = YouTubeMusic(dataSaver = { dataSaver }, onlineAllowed = { !offline })
     private val spotify = SpotifyImporter()
     private val dataDir = File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "Groovio/desktop")
@@ -136,7 +136,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private var index = -1
     private var generation = 0
     private var searchGeneration = 0
-    private var closing = false
+    @Volatile private var closing = false
     private var resolving = false
     private var current: Song? = null
     private var adjusting = false
@@ -320,11 +320,11 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private fun start(song: Song) {
         stop()
         val request = ++generation
+        val downloaded = downloadLibrary.saved.firstOrNull { it.id == song.id && File(it.file).isFile }
         current = song; title.text = song.title; info.text = song.artist; loadArt(song); lyricDialog?.dispose(); lyricTimer?.stop()
         resolving = true; play.text = "Cancel"; status.text = "Opening audio…"
         io.submit {
             val answer = runCatching {
-                val downloaded = downloadLibrary.saved.firstOrNull { it.id == song.id && File(it.file).isFile }
                 val local = song.file.ifBlank { downloaded?.file.orEmpty() }
                 if (local.isNotBlank()) {
                     val file = File(local); check(file.isFile) { "Local file no longer exists" }
