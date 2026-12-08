@@ -135,6 +135,20 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private var downloadsEnabled = true
     private var spokenSpeed = 1f
     private var eqEnabled = false
+    @Volatile private var unmeteredOnly = true
+    @Volatile private var highResolutionArt = false
+    @Volatile private var networkUnmetered = false
+    private var networkCheckedAt = 0L
+    private var landscapeMode = "off"
+    private var fullPlayer: JDialog? = null
+    private var fullArt: JLabel? = null
+    private var fullImage: java.awt.image.BufferedImage? = null
+    private var fullTimer: Timer? = null
+    private var visualPlayer: uk.co.caprica.vlcj.player.embedded.EmbeddedMediaPlayer? = null
+    private var visualCanvas: Canvas? = null
+    private var visualCards: JPanel? = null
+    private var visualRequest = 0
+    private var visualSong: String? = null
     private var consecutiveFailures = 0
     private var prefetchId: String? = null
     private var fadeIn = false
@@ -300,7 +314,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             add(JPanel(BorderLayout(8, 0)).apply { add(seek, BorderLayout.CENTER); add(clock, BorderLayout.EAST) }, BorderLayout.CENTER)
             add(JPanel(FlowLayout(FlowLayout.CENTER, 12, 4)).apply {
                 add(button("Previous") { move(-1) }); add(play); add(button("Next") { move(1) })
-                add(button("Stop") { stop() }); add(button("Video") { openVideo() }); add(button("Lyrics") { lyrics() }); add(button("Queue") { showQueue() })
+                add(button("Stop") { stop() }); add(button("Video") { openVideo() }); add(button("Now playing") { showFullPlayer() }); add(button("Lyrics") { lyrics() }); add(button("Queue") { showQueue() })
                 add(button("Save") { current?.let(::toggleSave) }); add(button("Output") { selectOutput() })
                 add(shuffle); add(repeat); add(JLabel("Volume")); add(volume)
             }, BorderLayout.SOUTH)
@@ -348,6 +362,10 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         downloadsEnabled = preferences.getBoolean("downloadsEnabled", true)
         spokenSpeed = preferences.getFloat("spokenSpeed", 1f).coerceIn(0.5f, 2f)
         eqEnabled = preferences.getBoolean("eqEnabled", false)
+        unmeteredOnly = preferences.getBoolean("unmeteredOnly", true)
+        highResolutionArt = preferences.getBoolean("highResolutionArt", false)
+        landscapeMode = preferences.get("landscapeMode", "off").takeIf { it in listOf("off","wifi","always") } ?: "off"
+        refreshNetwork()
         closeToTray = preferences.getBoolean("closeToTray", true)
         chosenOutput = preferences.get("audioOutput", "").ifBlank { null }
         installTray()
@@ -401,8 +419,18 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         }
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             searchGeneration++
-            val items = chooser.selectedFiles.filter { it.isFile }.map(Song::local)
-            if (items.isNotEmpty()) { currentPlaylist = null; runCatching { localLibrary.replace((localLibrary.saved + items).distinctBy { it.id }) }; show(items); playSelected() }
+            val files = chooser.selectedFiles.filter { it.isFile }
+            val req = searchGeneration
+            status.text = "Reading local audio metadata…"
+            io.submit {
+                val items = files.map { file -> readLocalMetadata(file) }
+                SwingUtilities.invokeLater {
+                    if (!closing) {
+                        runCatching { localLibrary.replace((localLibrary.saved.filterNot { old -> items.any { it.id == old.id } } + items).distinctBy { it.id }) }
+                        if (req == searchGeneration && items.isNotEmpty()) { currentPlaylist = null; show(items); playSelected() }
+                    }
+                }
+            }
         }
     }
     private fun runSearch() {
@@ -464,7 +492,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         index = next; start(queue[index])
     }
     private fun start(song: Song, resume: Long = if (song.spoken) preferences.getLong("spoken.${song.id}", 0L) else 0L) {
-        closeVideo(false)
+        closeVideo(false); closeVisual()
         playbackStarted = false; fadeIn = resume == 0L; prefetchId = null
         persistSpoken()
         pendingSeek = resume
@@ -504,18 +532,56 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             }
         }
     }
+    private fun readLocalMetadata(file: File): Song {
+        val fallback = Song.local(file)
+        return runCatching {
+            val media = factory.media().newMedia(file.absolutePath)
+            try {
+                if (!media.parsing().parse(2500, uk.co.caprica.vlcj.media.ParseFlag.PARSE_LOCAL, uk.co.caprica.vlcj.media.ParseFlag.FETCH_LOCAL)) return@runCatching fallback
+                val deadline = System.nanoTime() + 3_000_000_000L
+                while (media.parsing().status() != uk.co.caprica.vlcj.media.MediaParsedStatus.DONE && System.nanoTime() < deadline) Thread.sleep(50)
+                val meta = media.meta()
+                val title = meta.get(uk.co.caprica.vlcj.media.Meta.TITLE)?.takeIf { it.isNotBlank() } ?: fallback.title
+                val artist = meta.get(uk.co.caprica.vlcj.media.Meta.ARTIST).orEmpty()
+                val art = meta.get(uk.co.caprica.vlcj.media.Meta.ARTWORK_URL)?.takeIf { it.startsWith("file:") }
+                fallback.copy(title = title, artist = artist, duration = media.info().duration().takeIf { it > 0 }, artwork = art)
+            } finally { media.release() }
+        }.getOrDefault(fallback)
+    }
     private fun loadArt(song: Song) {
-        art.icon = null
+        art.icon = null; fullImage = null; fullArt?.icon = null
         val req = ++artGeneration
-        val url = song.artwork?.takeIf { it.startsWith("https://") && !offline } ?: return
+        val url = song.artwork ?: return
+        val local = song.file.isNotBlank() && url.startsWith("file:")
+        val offlineRequest = offline
+        val hiRes = networkUnmetered || highResolutionArt
         io.submit {
             val image = runCatching {
-                http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->
-                    if (!r.isSuccessful) return@use null
-                    r.body?.byteStream()?.use { javax.imageio.ImageIO.read(it) }
-                }
+                val directory = File(dataDir, "artwork").apply { mkdirs() }
+                val key = java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+                val cache = File(directory, "$key.png")
+                val cached = if (cache.isFile) javax.imageio.ImageIO.read(cache) else null
+                if (cached != null) cached
+                else if (local) {
+                    val f = File(java.net.URI(url))
+                    if (!f.isFile || f.length() > 16L * 1024 * 1024) null else javax.imageio.ImageIO.read(f)
+                } else if (!offlineRequest && url.startsWith("https://")) {
+                    val requested = if (hiRes) YouTubeMusic.largeArtwork(url, 900) else YouTubeMusic.largeArtwork(url, 240)
+                    http.newCall(okhttp3.Request.Builder().url(requested).build()).execute().use { response ->
+                        if (!response.isSuccessful) return@use null
+                        val body = response.body ?: return@use null
+                        if (body.contentLength() > 16L * 1024 * 1024) return@use null
+                        val bytes = body.byteStream().use { it.readNBytes(16 * 1024 * 1024 + 1) }
+                        if (bytes.size > 16 * 1024 * 1024) return@use null
+                        javax.imageio.ImageIO.read(bytes.inputStream())?.also { runCatching { javax.imageio.ImageIO.write(it, "png", cache) } }
+                    }
+                } else null
             }.getOrNull()
-            SwingUtilities.invokeLater { if (!closing && req == artGeneration && image != null) art.icon = ImageIcon(image.getScaledInstance(145, 145, Image.SCALE_SMOOTH)) }
+            SwingUtilities.invokeLater { if (!closing && req == artGeneration && image != null) {
+                fullImage = image
+                art.icon = ImageIcon(image.getScaledInstance(145, 145, Image.SCALE_SMOOTH))
+                refreshFullArt()
+            } }
         }
     }
     private fun choosePlaylist(song: Song? = null) {
@@ -553,6 +619,10 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         downloadJobs[song.id] = job
         job.future = downloadExecutor.submit {
             if (job.cancelled) return@submit
+            if (unmeteredOnly && !WindowsNetwork.isUnmetered()) {
+                job.state = "Waiting for unmetered network"
+                return@submit
+            }
             job.state = "Downloading"
             val result = runCatching { transfer(song, { job.cancelled || closing || offline || !downloadsEnabled }) { job.progress = it } }
             SwingUtilities.invokeLater {
@@ -592,7 +662,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                 }
             })
             add(button("Retry selected") {
-                list.selectedValue?.takeIf { it.state == "Cancelled" || it.state.startsWith("Failed") }?.let { enqueueDownload(it.song, it.playAfter); refresh() }
+                list.selectedValue?.takeIf { it.state == "Cancelled" || it.state.startsWith("Failed") || it.state.startsWith("Waiting") }?.let { enqueueDownload(it.song, it.playAfter); refresh() }
             })
         }, BorderLayout.SOUTH)
         dialog.addWindowListener(object : WindowAdapter() { override fun windowClosed(e: WindowEvent) { poll.stop() } })
@@ -654,6 +724,9 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         val prep = JCheckBox("Prepare next track", prepareNext)
         val dl = JCheckBox("Enable downloads", downloadsEnabled)
         val eqOn = JCheckBox("Enable equaliser", eqEnabled)
+        val wifi = JCheckBox("Downloads only on unmetered network", unmeteredOnly)
+        val highArt = JCheckBox("High-resolution artwork on metered networks", highResolutionArt)
+        val landscape = JComboBox(arrayOf("Off", "Unmetered only", "Always")).apply { selectedIndex = listOf("off","wifi","always").indexOf(landscapeMode).coerceAtLeast(0) }
         val speed = JSpinner(SpinnerNumberModel(spokenSpeed.toDouble(), 0.5, 2.0, 0.1))
         val tray = JCheckBox("Keep playing when window closes", closeToTray)
         val fade = JSpinner(SpinnerNumberModel(fadeSeconds, 0, 12, 1))
@@ -663,7 +736,9 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         val sleep = JSpinner(SpinnerNumberModel(0, 0, 720, 5))
         val controls = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
-            add(off); add(saver); add(norm); add(auto); add(skip); add(prep); add(dl); add(eqOn); add(tray)
+            add(off); add(saver); add(norm); add(auto); add(skip); add(prep); add(dl); add(eqOn); add(tray); add(wifi); add(highArt)
+            add(JLabel("Landscape music videos")); add(landscape)
+            add(button("Clear artwork cache") { File(dataDir, "artwork").listFiles()?.filter { it.isFile }?.forEach { it.delete() }; status.text = "Artwork cache cleared." })
             add(JLabel("Podcast / audiobook speed")); add(speed)
             add(JLabel("Track fade out/in (seconds; 0 off)")); add(fade)
             add(button("Windows sound output") { runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI("ms-settings:sound")) }.onFailure { status.text = "Open Windows Settings → System → Sound." } })
@@ -678,6 +753,9 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             autoplay = auto.isSelected; skipFailed = skip.isSelected; prepareNext = prep.isSelected
             downloadsEnabled = dl.isSelected; eqEnabled = eqOn.isSelected; spokenSpeed = (speed.value as Double).toFloat()
             closeToTray = tray.isSelected; preferences.putBoolean("closeToTray", closeToTray)
+            unmeteredOnly = wifi.isSelected; highResolutionArt = highArt.isSelected; landscapeMode = listOf("off","wifi","always")[landscape.selectedIndex]
+            preferences.putBoolean("unmeteredOnly", unmeteredOnly); preferences.putBoolean("highResolutionArt", highResolutionArt); preferences.put("landscapeMode", landscapeMode)
+            closeVisual(); current?.let(::loadArt)
             preferences.putBoolean("autoplay", autoplay); preferences.putBoolean("skipFailed", skipFailed)
             preferences.putBoolean("prepareNext", prepareNext); preferences.putBoolean("downloadsEnabled", downloadsEnabled)
             preferences.putBoolean("eqEnabled", eqEnabled); preferences.putFloat("spokenSpeed", spokenSpeed)
@@ -805,14 +883,17 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             if (dest.exists() && JOptionPane.showConfirmDialog(this, "Replace existing backup?", "Backup", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return
             runCatching {
                 val lists = playlists.listFiles { f -> f.extension == "properties" }?.associate { it.nameWithoutExtension to Library(it).saved.toList() }.orEmpty()
-                dest.writeText(PortableBackup.encode(library.saved, lists, history.saved))
+                dest.writeText(org.json.JSONObject(PortableBackup.encode(library.saved, lists, history.saved)).put("settings", exportSettings()).toString(2))
                 status.text = "Exported online library metadata. Local audio files are excluded."
             }.onFailure { status.text = "Backup failed: ${it.message}" }
         } else {
             if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return
             runCatching {
                 require(chooser.selectedFile.length() <= 8L * 1024 * 1024) { "Backup too large" }
-                val imported = PortableBackup.decode(chooser.selectedFile.readText())
+                val backupText = chooser.selectedFile.readText()
+                val imported = PortableBackup.decode(backupText)
+                val restore = org.json.JSONObject(backupText).optJSONObject("settings")
+                if (JOptionPane.showConfirmDialog(this, "Merge this backup into your library and restore its supported settings?", "Restore", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return
                 library.replace((library.saved + imported.likes).distinctBy { it.id })
                 history.replace((history.saved + imported.history).distinctBy { it.id to it.playedAt }.sortedBy { it.playedAt ?: 0 }.takeLast(10000))
                 imported.playlists.forEach { (name, tracks) ->
@@ -822,7 +903,8 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                     while (file.exists()) file = File(playlists, "$safe ($n).properties".replace("(", "").replace(")", "")).also { n++ }
                     Library(file).replace(tracks)
                 }
-                showLibrary(); status.text = "Imported online library metadata; Android local files are not transferred."
+                restore?.let(::restoreSettings)
+                showLibrary(); status.text = "Imported library and supported settings; local audio files are not transferred."
             }.onFailure { status.text = "Import failed: ${it.message}" }
         }
     }
@@ -1052,7 +1134,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     }
     private fun shutdown() {
         if (closing) return
-        persistPlayback(); closeVideo(false); closing = true; generation++; searchGeneration++
+        persistPlayback(); closeVideo(false); closeVisual(); fullTimer?.stop(); fullPlayer?.dispose(); closing = true; generation++; searchGeneration++
         timer.stop(); lyricTimer?.stop(); lyricDialog?.dispose(); downloadJobs.values.forEach { it.cancelled = true; it.future?.cancel(true) }; downloadExecutor.shutdownNow(); io.shutdownNow()
         trayIcon?.let { SystemTray.getSystemTray().remove(it) }; trayIcon = null
         player.release(); factory.release(); dispose()
@@ -1107,6 +1189,145 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             SwingUtilities.invokeLater { if (!closing && req == searchGeneration) found.onSuccess { show(it); status.text = chosen.title }.onFailure { status.text = "Collection unavailable: ${it.message}" } }
         }
     }
+    private fun refreshNetwork() {
+        networkCheckedAt = System.currentTimeMillis()
+        io.submit {
+            val available = WindowsNetwork.isUnmetered()
+            SwingUtilities.invokeLater {
+                if (!closing) {
+                    val changed = networkUnmetered != available
+                    networkUnmetered = available
+                    if (changed && available && unmeteredOnly && downloadsEnabled && !offline) {
+                        downloadJobs.values.filter { it.state.startsWith("Waiting") }.forEach { enqueueDownload(it.song, it.playAfter) }
+                    }
+                    if (!available && landscapeMode == "wifi") closeVisual()
+                }
+            }
+        }
+    }
+    private fun exportSettings() = org.json.JSONObject().apply {
+        put("dataSaver", dataSaver); put("autoplay", autoplay); put("downloads", downloadsEnabled); put("wifi", unmeteredOnly)
+        put("prepareNext", prepareNext); put("spokenSpeed", spokenSpeed); put("normalise", normalise)
+        put("skipFailed", skipFailed); put("fadeSongs", fadeSeconds > 0); put("offlineOnly", offline)
+        put("landscapeVideoMode", landscapeMode); put("highResolutionMobileArtwork", highResolutionArt)
+        put("equalizerEnabled", eqEnabled); put("equalizerBands", org.json.JSONArray(List(5) { preferences.getInt("eq$it", 0).coerceIn(-6,6) }))
+    }
+    private fun restoreSettings(j: org.json.JSONObject) {
+        dataSaver = j.optBoolean("dataSaver", false); autoplay = j.optBoolean("autoplay", true)
+        downloadsEnabled = j.optBoolean("downloads", true); unmeteredOnly = j.optBoolean("wifi", true)
+        prepareNext = j.optBoolean("prepareNext", false); spokenSpeed = j.optDouble("spokenSpeed", 1.0).toFloat().coerceIn(0.5f,2f)
+        normalise = j.optBoolean("normalise", false); skipFailed = j.optBoolean("skipFailed", false); fadeSeconds = if (j.optBoolean("fadeSongs", false)) 3 else 0
+        offline = j.optBoolean("offlineOnly", false); landscapeMode = j.optString("landscapeVideoMode", "off").takeIf { it in listOf("off","wifi","always") } ?: "off"
+        highResolutionArt = j.optBoolean("highResolutionMobileArtwork", false); eqEnabled = j.optBoolean("equalizerEnabled", false)
+        val bands = List(5) { j.optJSONArray("equalizerBands")?.optInt(it,0)?.coerceIn(-6,6) ?: 0 }
+        for ((key, value) in mapOf("dataSaver" to dataSaver,"autoplay" to autoplay,"downloadsEnabled" to downloadsEnabled,"unmeteredOnly" to unmeteredOnly,"prepareNext" to prepareNext,"normalise" to normalise,"skipFailed" to skipFailed,"offline" to offline,"highResolutionArt" to highResolutionArt,"eqEnabled" to eqEnabled)) preferences.putBoolean(key,value)
+        preferences.putFloat("spokenSpeed", spokenSpeed); preferences.putInt("fadeSeconds", fadeSeconds); preferences.put("landscapeMode", landscapeMode)
+        bands.forEachIndexed { i, v -> preferences.putInt("eq$i",v) }
+        applyEq(bands); music.clearCache(); closeVisual()
+        if (offline && current?.file.isNullOrBlank() && downloadLibrary.saved.none { it.id == current?.id && File(it.file).isFile }) stop()
+    }
+    private fun refreshFullArt() {
+        val label = fullArt ?: return
+        val img = fullImage ?: return
+        val size = minOf(label.width, label.height).coerceIn(100, 1000)
+        val factor = minOf(size.toDouble() / img.width, size.toDouble() / img.height)
+        label.icon = ImageIcon(img.getScaledInstance((img.width * factor).toInt().coerceAtLeast(1), (img.height * factor).toInt().coerceAtLeast(1), Image.SCALE_SMOOTH))
+        label.text = ""
+    }
+    private fun closeVisual() {
+        visualRequest++; visualSong = null
+        visualPlayer?.release(); visualPlayer = null
+        visualCards?.let { (it.layout as CardLayout).show(it,"art") }
+    }
+    private fun updateVisual() {
+        val dialog = fullPlayer ?: return
+        val song = current
+        val permitted = dialog.isVisible && dialog.width > dialog.height && landscapeMode != "off" && (landscapeMode == "always" || networkUnmetered) && !offline && song != null && !song.spoken && song.file.isBlank()
+        if (!permitted) { if (visualSong != null) closeVisual(); return }
+        if (song == null || !song.id.matches(Regex("[A-Za-z0-9_-]{11}"))) return
+        if (visualSong == song.id) {
+            val vp = visualPlayer ?: return
+            if (player.status().isPlaying != vp.status().isPlaying) vp.controls().setPause(!player.status().isPlaying)
+            val expected = player.status().time()
+            if (expected >= 0 && vp.status().isSeekable && abs(vp.status().time() - expected) > 1800) vp.controls().setTime(expected)
+            return
+        }
+        if (!player.status().isPlaying) return
+        closeVisual(); visualSong = song.id; val request = ++visualRequest
+        io.submit {
+            val result = runCatching {
+                val service = org.schabi.newpipe.extractor.ServiceList.YouTube
+                val stream = org.schabi.newpipe.extractor.stream.StreamInfo.getInfo(service,service.streamLHFactory.fromId(song.id).url)
+                val source = stream.videoStreams.filter { it.isUrl && it.deliveryMethod == org.schabi.newpipe.extractor.stream.DeliveryMethod.PROGRESSIVE_HTTP }
+                    .maxByOrNull { Regex("\\d+").find(it.resolution.orEmpty())?.value?.toIntOrNull() ?: 0 } ?: error("No video")
+                source.content to listOfNotNull(StreamUserAgents.forNewPipeUrl(source.content)?.let { ":http-user-agent=$it" })
+            }
+            SwingUtilities.invokeLater {
+                if (!closing && request == visualRequest && fullPlayer?.isVisible == true) result.onSuccess { (url, options) ->
+                    val canvas = visualCanvas ?: return@onSuccess
+                    val cards = visualCards ?: return@onSuccess
+                    runCatching {
+                        val vp = factory.mediaPlayers().newEmbeddedMediaPlayer()
+                        visualPlayer = vp
+                        (cards.layout as CardLayout).show(cards, "video")
+                        vp.videoSurface().set(factory.videoSurfaces().newVideoSurface(canvas))
+                        vp.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
+                            override fun error(mediaPlayer: MediaPlayer) { SwingUtilities.invokeLater { if (visualPlayer === vp) { closeVisual(); visualSong = song.id } } }
+                        })
+                        check(vp.media().play(url, *(options + ":no-audio").toTypedArray()))
+                        vp.audio().setMute(true)
+                    }.onFailure { closeVisual(); visualSong = song.id }
+                }
+            }
+        }
+    }
+    private fun showFullPlayer() {
+        fullPlayer?.let { if (it.isDisplayable) { it.isVisible = true; it.toFront(); return } }
+        val dialog = JDialog(this, "Groovio — Now playing", false)
+        fullPlayer = dialog
+        val cover = JLabel("No artwork", SwingConstants.CENTER).apply { foreground = textColor; font = Font("SansSerif", Font.BOLD, 24); background = bg; isOpaque = true }
+        fullArt = cover
+        val canvas = Canvas().apply { background = Color.BLACK }
+        visualCanvas = canvas
+        val cards = JPanel(CardLayout()).apply { add(cover,"art"); add(canvas,"video") }
+        visualCards = cards
+        val track = JLabel("", SwingConstants.CENTER).apply { font = Font("SansSerif",Font.BOLD,24) }
+        val detail = JLabel("", SwingConstants.CENTER)
+        val timeline = JSlider(0,1000)
+        val elapsed = JLabel("0:00",SwingConstants.CENTER)
+        val toggle = JButton("Play")
+        var adjustingFull = false
+        timeline.addChangeListener { if (!adjustingFull && !timeline.valueIsAdjusting && player.status().isSeekable) player.controls().setPosition(timeline.value / 1000f) }
+        toggle.addActionListener { play.doClick() }
+        dialog.add(cards,BorderLayout.CENTER)
+        dialog.add(JPanel(GridLayout(0,1)).apply {
+            border = EmptyBorder(10,20,20,20)
+            add(track); add(detail); add(timeline); add(elapsed)
+            add(JPanel(FlowLayout(FlowLayout.CENTER)).apply {
+                add(button("Previous") { move(-1) }); add(toggle); add(button("Next") { move(1) })
+                add(button("Save") { current?.let(::toggleSave) }); add(button("Lyrics") { lyrics() })
+                add(button("Add to playlist") { current?.let { choosePlaylist(it) } }); add(button("Output") { selectOutput() })
+                add(button("Queue") { showQueue(); dialog.dispose() })
+            })
+        },BorderLayout.SOUTH)
+        cover.addComponentListener(object : ComponentAdapter() { override fun componentResized(e: ComponentEvent) { refreshFullArt() } })
+        cover.addMouseListener(object : MouseAdapter() {
+            var x = 0
+            override fun mousePressed(e: MouseEvent) { x = e.x }
+            override fun mouseReleased(e: MouseEvent) { val diff = e.x-x; if (abs(diff)>70) move(if (diff<0) 1 else -1) }
+        })
+        dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
+        dialog.addWindowListener(object : WindowAdapter() { override fun windowClosed(e: WindowEvent) { fullTimer?.stop(); closeVisual(); fullPlayer = null; fullArt = null; visualCards = null; visualCanvas = null } })
+        fullTimer = Timer(500) {
+            track.text = current?.title ?: "Nothing playing"; detail.text = info.text
+            toggle.text = if (player.status().isPlaying) "Pause" else "Play"
+            val length = player.status().length(); val position = player.status().time()
+            elapsed.text = time(position) + " / " + time(length)
+            if (!timeline.valueIsAdjusting) { adjustingFull = true; timeline.value = if (length > 0) (1000.0*position/length).toInt().coerceIn(0,1000) else 0; adjustingFull = false }
+            updateVisual()
+        }.apply { start() }
+        dialog.setSize(820,700); dialog.setLocationRelativeTo(this); dialog.isVisible = true; refreshFullArt()
+    }
     private fun updateRepeat() {
         repeat.text = when (repeatMode) { 1 -> "Repeat one"; 2 -> "Repeat all"; else -> "Repeat off" }
     }
@@ -1119,6 +1340,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private fun time(ms: Long): String { val seconds = ms.coerceAtLeast(0) / 1000; return "%d:%02d".format(seconds / 60, seconds % 60) }
     private fun updateProgress() {
         if (closing) return
+        if (System.currentTimeMillis() - networkCheckedAt > 30000) refreshNetwork()
         if (sleepAt > 0 && System.currentTimeMillis() >= sleepAt) { sleepAt = 0; stop(); status.text = "Sleep timer finished." }
         if (resolving) return
         val length = player.status().length()
@@ -1139,7 +1361,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             val outGain = if (fadeSeconds > 0 && length > 0 && remaining in 0..(fadeSeconds * 1000L)) remaining.toDouble() / (fadeSeconds * 1000L) else 1.0
             val inGain = if (fadeIn && fadeSeconds > 0 && elapsed >= 0) (elapsed.toDouble() / (fadeSeconds * 1000L)).coerceIn(0.0, 1.0) else 1.0
             val gain = minOf(outGain, inGain)
-            if (prepareNext && !offline && length > 0 && remaining in 0..30000L && repeatMode != 1) {
+            if (prepareNext && !dataSaver && !offline && length > 0 && remaining in 0..30000L && repeatMode != 1) {
                 rebuildShuffle()
                 val next = QueueTraversal.next(if (shuffle.isSelected) shuffleOrder else queue.indices.toList(), index, 1, repeatMode == 2)?.let { queue.getOrNull(it) }
                 if (next != null && next.file.isBlank() && next.id != prefetchId) {
