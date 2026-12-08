@@ -121,6 +121,7 @@ private fun uiDefaults() {
     UIManager.put("TextField.font", Font("SansSerif", Font.PLAIN, 16))
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 private class Desktop(private val factory: MediaPlayerFactory, private val testMode: Boolean = false) : JFrame("Groovio") {
     private val player = factory.mediaPlayers().newMediaPlayer()
     @Volatile private var offline = false
@@ -1564,7 +1565,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
         sharedWindow?.let { if (it.isDisplayable) { it.toFront(); return } }
         syncSharedPlaylists(); updateSharedState()
         val dialog = JDialog(this,"Groovio — Now playing",false)
-        dialog.iconImage = WindowsBrand.image(64)
+        dialog.setIconImage(WindowsBrand.image(64))
         val host = ComposePanel()
         sharedWindow = dialog
         host.setContent {
