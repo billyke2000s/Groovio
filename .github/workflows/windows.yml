@@ -90,12 +90,54 @@ jobs:
           }
           New-Item -ItemType Directory -Force out | Out-Null
           Compress-Archive -Path package/Groovio -DestinationPath out/Groovio-Windows-x64-portable.zip
-          # The portable application image is the only distribution.
-          # Never invoke Windows Installer or replace files used by a running process.
-          if (Get-ChildItem out -Filter '*.exe') { throw 'Unexpected installer in output' }
+      - name: Build per-user Windows installer (no MSI)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (!$iscc) { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe' }
+          if (!(Test-Path $iscc)) { throw 'Inno Setup compiler not found' }
+          $version = "0.1.$env:GITHUB_RUN_NUMBER"
+          $image = (Resolve-Path 'package/Groovio').Path
+          $icon = (Resolve-Path 'desktop/build/groovio.ico').Path
+          $out = (Resolve-Path 'out').Path
+          & $iscc "/DAppVersion=$version" "/DImageSource=$image" "/DAppIcon=$icon" "/O$out" desktop/windows-installer/Groovio.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path 'out/Groovio-Windows-x64-Setup.exe')) { throw 'Installer missing' }
+      - name: Verify install and reinstall without reboot
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Resolve-Path 'out/Groovio-Windows-x64-Setup.exe').Path
+          $dir = Join-Path $env:RUNNER_TEMP 'Groovio-install-test'
+          function Install-Groovio($name) {
+            $log = Join-Path $env:RUNNER_TEMP "$name.log"
+            $params = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/RESTARTEXITCODE=77',"/DIR=`"$dir`"","/LOG=`"$log`"")
+            $p = Start-Process $setup -ArgumentList $params -PassThru
+            if (!$p.WaitForExit(180000)) { $p.Kill(); throw 'Installer timed out' }
+            if ($p.ExitCode -ne 0) { Get-Content $log -Tail 100; throw "Installer failed or requested a restart: $($p.ExitCode)" }
+            if (Select-String -Path $log -Pattern 'Need to restart Windows\? Yes' -Quiet) { throw 'Installer requested reboot' }
+          }
+          Install-Groovio 'first-install'
+          $first = @(Get-ChildItem "$dir/images" -Directory)
+          if ($first.Count -ne 1) { throw 'First version missing' }
+          $locked = [System.IO.File]::Open((Join-Path $first[0].FullName 'app/groovio-desktop.jar'),[System.IO.FileMode]::Open,[System.IO.FileAccess]::Read,[System.IO.FileShare]::None)
+          try { Install-Groovio 'reinstall-with-locked-old-file' } finally { $locked.Dispose() }
+          $images = @(Get-ChildItem "$dir/images" -Directory)
+          if ($images.Count -ne 2) { throw 'Reinstall did not stage a separate version' }
+          $new = $images | Where-Object { $_.FullName -ne $first[0].FullName } | Select-Object -First 1
+          $exe = Join-Path $new.FullName 'Groovio.exe'
+          $ui = Start-Process $exe -ArgumentList '--ui-smoke-test' -PassThru
+          if (!$ui.WaitForExit(45000)) { $ui.Kill(); throw 'Installed app startup timed out' }
+          if ($ui.ExitCode -ne 0) { throw "Installed app startup failed: $($ui.ExitCode)" }
       - uses: actions/upload-artifact@v6
         with:
-          name: Groovio-Windows-x64
+          name: Groovio-Windows-Installer
+          path: out/Groovio-Windows-x64-Setup.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Groovio-Windows-Update
           path: out/Groovio-Windows-x64-portable.zip
           if-no-files-found: error
   publish:
@@ -107,11 +149,15 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          name: Groovio-Windows-x64
+          name: Groovio-Windows-Installer
+          path: out
+      - uses: actions/download-artifact@v7
+        with:
+          name: Groovio-Windows-Update
           path: out
       - name: Publish Windows preview without replacing Android stable
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="windows-preview-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" out/Groovio-Windows-x64-portable.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Groovio Windows preview" --notes "Native Windows portable application with bundled Java and VLC. Extract and run Groovio.exe. No MSI, elevation or Windows restart. In-app updates restart Groovio only. Android feature parity and online playback are not yet verified."
+          gh release create "$tag" out/Groovio-Windows-x64-Setup.exe out/Groovio-Windows-x64-portable.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Groovio Windows preview" --notes "Native Windows application with a per-user Setup.exe installer, Start menu and uninstall support. No MSI or system reboot. The ZIP is the application-only update payload; normal users install using Setup.exe. Android feature parity and online playback are not yet verified."

@@ -50,3 +50,7 @@ The original settings layout and equaliser panel now render on both platforms fr
 ## No-reboot distribution
 
 MSI/Setup.exe generation has been removed, not merely bypassed by the updater. Only the self-contained portable ZIP is uploaded and published. Main builds publish a separate Windows prerelease after tests pass so the existing verified ZIP updater has an actual update source. Existing MSI installations are not modified or uninstalled automatically; a previous MSI operation may still have pending reboot state. Launch the extracted portable app instead.
+
+## Installed Windows distribution
+
+Replaces the temporary portable-only distribution with a real per-user Inno Setup installer. It stages each installation in a fresh directory, creates Start menu shortcuts and registers an uninstaller, without MSI or reboot-replacement flags. The existing ZIP-based app-only updater remains. CI tests reinstall with locked old files and runs the installed app's startup smoke test; no Windows restart is accepted. Older MSI installations are left alone.
