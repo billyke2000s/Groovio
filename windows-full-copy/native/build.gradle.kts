@@ -1,0 +1,91 @@
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
+plugins {
+    kotlin("jvm") version "2.0.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
+    id("org.jetbrains.compose") version "1.7.3"
+    id("com.google.devtools.ksp") version "2.0.21-1.0.28"
+    application
+}
+
+val backendVerification = providers.gradleProperty("backendVerification").isPresent
+val originalApp = file("../../app/src/main")
+val staged = layout.buildDirectory.dir("original")
+val prepareOriginal by tasks.registering(Sync::class) {
+    from(originalApp.resolve("java")) {
+        // Only the isolated backend test target has a filter. The actual application
+        // target always compiles ALL original Kotlin/Java sources, including GroovioApp.
+        if (backendVerification) include(
+            "com/groovio/app/data/**", "com/groovio/app/online/**",
+            "com/groovio/app/spoken/SpokenModels.kt", "com/groovio/app/spoken/SpokenStore.kt",
+            "com/groovio/app/ui/home/PersonalMixes.kt", "com/groovio/app/ui/home/MixSelection.kt",
+            "com/groovio/app/ui/home/HomeCardVisibility.kt", "com/groovio/app/ui/home/HomeCardPolicy.kt",
+            "com/groovio/app/lyrics/**", "com/groovio/app/offline/AudioTransfer.kt",
+            "com/groovio/app/playback/RecoveryPolicy.kt", "com/groovio/app/playback/SleepTimer.kt",
+            "com/groovio/app/playback/SleepTimerController.kt", "com/groovio/app/playback/EqualizerPresets.kt"
+        )
+    }
+    into(staged)
+    doLast {
+        // A single platform-specific database factory substitution in the generated copy.
+        // Never edit app/src. All entities, SQL, transactions and repository code are original.
+        val db = staged.get().file("com/groovio/app/data/LibraryDatabase.kt").asFile
+        val original = db.readText()
+        val old = "Room.databaseBuilder(context, LibraryDatabase::class.java, \"groovio.db\").build()"
+        check(original.contains(old)) { "Android database factory changed; update only the platform adapter" }
+        db.writeText(original.replace(old,
+            "Room.databaseBuilder<LibraryDatabase>(name = context.getDatabasePath(\"groovio.db\").absolutePath)\n" +
+            "                .setDriver(androidx.sqlite.driver.bundled.BundledSQLiteDriver())\n" +
+            "                .setQueryCoroutineContext(kotlinx.coroutines.Dispatchers.IO).build()"))
+        val sourceFiles = fileTree(originalApp.resolve("java")).matching { include("**/*.kt", "**/*.java") }.files
+        if (!backendVerification) {
+            val copied = fileTree(staged).matching { include("**/*.kt", "**/*.java") }.files
+            check(copied.size == sourceFiles.size) { "Full source input is incomplete" }
+            sourceFiles.forEach { source ->
+                val relative = source.relativeTo(originalApp.resolve("java")).invariantSeparatorsPath
+                if (relative != "com/groovio/app/data/LibraryDatabase.kt") {
+                    check(source.readBytes().contentEquals(staged.get().file(relative).asFile.readBytes())) {
+                        "Unexpected source change: $relative"
+                    }
+                }
+            }
+        }
+    }
+}
+kotlin {
+    jvmToolchain(17)
+    sourceSets.main {
+        kotlin.srcDir(staged)
+        if (backendVerification) kotlin.exclude("com/groovio/windowsfull/NativeEntry.kt")
+    }
+}
+sourceSets.main {
+    resources.srcDir(originalApp.resolve("assets"))
+    resources.srcDir(originalApp.resolve("res"))
+}
+tasks.withType<KotlinCompile>().configureEach { dependsOn(prepareOriginal) }
+tasks.matching { it.name == "kspKotlin" }.configureEach { dependsOn(prepareOriginal) }
+dependencies {
+    implementation(compose.desktop.currentOs)
+    implementation(compose.material3)
+    implementation(compose.materialIconsExtended)
+    implementation("org.jetbrains.androidx.navigation:navigation-compose:2.8.0-alpha11")
+    implementation("org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose:2.8.4")
+    implementation("org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose:2.8.4")
+    implementation("androidx.room:room-runtime:2.7.2")
+    implementation("androidx.sqlite:sqlite-bundled:2.5.2")
+    ksp("androidx.room:room-compiler:2.7.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.7.3")
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
+    implementation("com.github.TeamNewPipe:nanojson:e9d656ddb49a412a5a0a5d5ef20ca7ef09549996")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.json:json:20240303")
+    implementation("uk.co.caprica:vlcj:4.8.3")
+    testImplementation(kotlin("test-junit"))
+}
+ksp {
+    arg("room.schemaLocation", layout.buildDirectory.dir("schemas").get().asFile.absolutePath)
+    arg("room.generateKotlin", "true")
+}
+application { mainClass.set("com.groovio.windowsfull.NativeEntryKt") }
