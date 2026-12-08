@@ -17,7 +17,7 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
-/** A song Groovio knows about. [mediaId] is "yt:<videoId>" or a local content:// URI. */
+
 @Entity(tableName = "tracks")
 data class TrackEntity(
     @PrimaryKey val mediaId: String,
@@ -88,7 +88,6 @@ data class PlaybackStateEntity(
     val repeatMode: Int,
 )
 
-data class PlaylistSummary(val id: Long, val name: String, val trackCount: Int, val artworkUri: String? = null)
 
 data class PlaylistItem(val position: Int, @Embedded val track: TrackEntity)
 

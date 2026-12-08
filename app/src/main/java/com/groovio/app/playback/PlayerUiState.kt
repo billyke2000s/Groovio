@@ -1,7 +1,8 @@
 package com.groovio.app.playback
 
-import androidx.media3.common.Player
 import java.util.Locale
+
+object RepeatMode { const val OFF = 0; const val ONE = 1; const val ALL = 2 }
 
 data class QueueEntry(
     val index: Int,
@@ -26,7 +27,7 @@ data class PlayerUiState(
     val nextArtworkUri: String? = null,
     val previousArtworkUri: String? = null,
     val shuffle: Boolean = false,
-    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val repeatMode: Int = RepeatMode.OFF,
     /** e.g. "OPUS · 160K · 48kHz"; null when nothing is known. */
     val audioLabel: String? = null,
     val queue: List<QueueEntry> = emptyList(),
@@ -79,8 +80,8 @@ object PlaybackText {
 
     /** Off → all → one → off, like most music apps. */
     fun nextRepeatMode(mode: Int): Int = when (mode) {
-        Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-        Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-        else -> Player.REPEAT_MODE_OFF
+        RepeatMode.OFF -> RepeatMode.ALL
+        RepeatMode.ALL -> RepeatMode.ONE
+        else -> RepeatMode.OFF
     }
 }
