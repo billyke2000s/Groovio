@@ -149,6 +149,7 @@ private fun uiDefaults() {
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 private class Desktop(private val factory: MediaPlayerFactory, private val testMode: Boolean = false, private val safeMode: Boolean = false) : JFrame("Groovio") {
+    private val nativeSettingsRevision = mutableIntStateOf(0)
     private val nativePage = mutableStateOf("home")
     private var priorPage = "home"
     private val nativeLibraryView = mutableStateOf(LibraryView.ROOT)
@@ -1383,7 +1384,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                 syncSharedPlaylists(); status.text="Saved $name"
             },
             related=homeRelated.value,discover=homeDiscover.value,onOpenAlbum={ openHomeAlbum(it) },
-            onOpenSettings={ settings() },onPlayRelated={ tracks,i -> playHomeTracks(tracks.map(Song::online),i) },
+            onOpenSettings={ nativePage.value="settings" },onPlayRelated={ tracks,i -> playHomeTracks(tracks.map(Song::online),i) },
             filter=filter,onFilter={ label -> if(label=="Podcasts" || label=="Audiobooks") spokenBrowse(label) else filter=label },
             modifier=Modifier.background(GroovioColors.Background),localFilesLabel="PC files"
         )
@@ -1902,6 +1903,53 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     private fun openNativeLibrary() {
         refreshLibraryUi(); nativeLibraryView.value=LibraryView.ROOT;nativePage.value="library"
     }
+    private fun cancelActiveDownloads() {
+        downloadJobs.values.filter { it.state in listOf("Queued","Downloading") || it.state.startsWith("Waiting") }.forEach { it.cancelled=true;it.state="Cancelled";it.future?.cancel(true) }
+    }
+    @Composable
+    private fun NativeSettings() {
+        val revision=nativeSettingsRevision.intValue
+        val values=remember(revision) { mapOf(
+            "equalizerEnabled" to eqEnabled,"dataSaver" to dataSaver,"autoplay" to autoplay,"downloadsEnabled" to downloadsEnabled,
+            "prepareNext" to prepareNext,"normalise" to normalise,"skipFailed" to skipFailed,"fadeSongs" to (fadeSeconds>0),
+            "wifiOnly" to unmeteredOnly,"offlineOnly" to offline,"highResolutionMobileArtwork" to highResolutionArt) }
+        val downloads=collectionDownloads.value.saved.size
+        com.groovio.app.ui.settings.SharedSettingsScreen(
+            "Windows",null,{checkUpdates()},{showHome()},values,
+            remember(revision){List(5){preferences.getInt("eq$it",0).coerceIn(-6,6)}},landscapeMode,null,
+            downloads,remember(downloads){downloadLibrary.saved.sumOf { File(it.file).length() }},nativeStatus.value,false,
+            change={key,value ->
+                when(key) {
+                    "equalizerEnabled" -> {eqEnabled=value;preferences.putBoolean("eqEnabled",value);applyEq(List(5){preferences.getInt("eq$it",0)})}
+                    "dataSaver" -> {dataSaver=value;preferences.putBoolean("dataSaver",value);music.clearCache()}
+                    "autoplay" -> {autoplay=value;preferences.putBoolean("autoplay",value)}
+                    "downloadsEnabled" -> {downloadsEnabled=value;preferences.putBoolean("downloadsEnabled",value);if(!value)cancelActiveDownloads()}
+                    "prepareNext" -> {prepareNext=value;preferences.putBoolean("prepareNext",value)}
+                    "normalise" -> {normalise=value;preferences.putBoolean("normalise",value)}
+                    "skipFailed" -> {skipFailed=value;preferences.putBoolean("skipFailed",value)}
+                    "fadeSongs" -> {fadeSeconds=if(value)3 else 0;preferences.putInt("fadeSeconds",fadeSeconds)}
+                    "wifiOnly" -> {unmeteredOnly=value;preferences.putBoolean("unmeteredOnly",value);cancelActiveDownloads()}
+                    "offlineOnly" -> {offline=value;preferences.putBoolean("offline",value);if(value){cancelActiveDownloads();if(current?.file.isNullOrBlank() && downloadLibrary.saved.none {it.id==current?.id && File(it.file).isFile})stop()};music.clearCache()}
+                    "highResolutionMobileArtwork" -> {highResolutionArt=value;preferences.putBoolean("highResolutionArt",value);current?.let(::loadArt)}
+                }
+                updateSharedState();nativeSettingsRevision.intValue++
+            },
+            onBands={ bands -> bands.forEachIndexed {i,v->preferences.putInt("eq$i",v)};applyEq(bands);nativeSettingsRevision.intValue++ },
+            onLandscape={ landscapeMode=it;preferences.put("landscapeMode",it);closeVisual();nativeSettingsRevision.intValue++ },
+            onOpenDownloads={show(downloadLibrary.saved);currentDownloadView=true;pageTitle.text="Downloads"},
+            onSleep={
+                val options=arrayOf("Off","End of this song","15 minutes","30 minutes","1 hour")
+                val choice=JOptionPane.showInputDialog(this,"Sleep timer","Groovio",JOptionPane.PLAIN_MESSAGE,null,options,options[0]) as? String
+                if(choice!=null){sleepAt=0;sharedSleep.set(when(choice){"End of this song"->0;"15 minutes"->15;"30 minutes"->30;"1 hour"->60;else->null})}
+            },
+            onDeleteDownloads={removeAllDownloads();nativeSettingsRevision.intValue++},
+            onExport={backupMenu();nativeSettingsRevision.intValue++},onRestore={backupMenu();nativeSettingsRevision.intValue++},
+            onClearHistory={clearHistory();refreshLibraryUi()},
+            onClearAudio=null,onClearImages={File(dataDir,"artwork").listFiles()?.filter {it.isFile}?.forEach {it.delete()};status.text="Image cache cleared"},
+            accountAvailable=false,youtubeSignedIn=false,onSignInYouTube={},onSignOut={},showExperimental=false,
+            onSource={runCatching {java.awt.Desktop.getDesktop().browse(java.net.URI("https://github.com/billyke2000s/Groovio"))}},
+            onDownloadActivity={downloadActivity()},onWindowsAudio={selectOutput()})
+    }
     private fun nativeBack() {
         when(nativePage.value) {
             "player" -> nativePage.value=priorPage
@@ -1933,9 +1981,10 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                             onOptions={collectionActions()})
                     }
                     "player" -> NativePlayer()
+                    "settings" -> NativeSettings()
                 }
             }
-            if(page!="player" && page!="search") {
+            if(page!="player" && page!="search" && page!="settings") {
                 GroovioBottomBar(sharedState.value,sharedPosition.longValue,if(page=="library") Tab.LIBRARY else Tab.HOME,
                     { tab -> when(tab) {Tab.HOME->showHome();Tab.SEARCH->openSharedSearch();Tab.LIBRARY->openNativeLibrary();Tab.CREATE->create=true} },
                     {showFullPlayer()},{play.doClick()},{move(1)},{move(-1)})
