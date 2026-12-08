@@ -73,14 +73,15 @@ jobs:
           .\gradlew.bat -p desktop --no-daemon run --args="--smoke-test"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item Env:GROOVIO_VLC_DIR
-          jpackage --type app-image --name Groovio --input $inputDir --main-jar groovio-desktop.jar --main-class com.groovio.desktop.MainKt --dest package --app-version 0.1.0 --vendor Groovio --add-modules java.se,jdk.unsupported,jdk.crypto.ec,jdk.localedata
+          $version = "0.1.$env:GITHUB_RUN_NUMBER"
+          jpackage --type app-image --name Groovio --input $inputDir --main-jar groovio-desktop.jar --main-class com.groovio.desktop.MainKt --dest package --app-version $version --vendor Groovio --add-modules java.se,jdk.unsupported,jdk.crypto.ec,jdk.localedata
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $smoke = Start-Process -FilePath (Resolve-Path 'package/Groovio/Groovio.exe').Path -ArgumentList '--smoke-test' -PassThru
           if (!$smoke.WaitForExit(30000)) { $smoke.Kill(); throw 'Packaged player smoke test timed out' }
           if ($smoke.ExitCode -ne 0) { throw "Packaged smoke test failed: $($smoke.ExitCode)" }
           New-Item -ItemType Directory -Force out | Out-Null
           Compress-Archive -Path package/Groovio -DestinationPath out/Groovio-Windows-x64-portable.zip
-          jpackage --type exe --name Groovio --app-image package/Groovio --dest out --app-version 0.1.0 --vendor Groovio --win-menu --win-shortcut --win-dir-chooser
+          jpackage --type exe --name Groovio --app-image package/Groovio --dest out --app-version $version --vendor Groovio --win-menu --win-shortcut --win-dir-chooser --win-upgrade-uuid 19c87065-9fd5-49da-8945-74dca20aa60b
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $setup = Get-ChildItem out -Filter '*.exe' | Select-Object -First 1
           if (!$setup) { throw 'Windows installer missing' }

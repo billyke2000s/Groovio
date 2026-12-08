@@ -25,7 +25,7 @@ import javax.swing.border.EmptyBorder
 import javax.sound.sampled.*
 import kotlin.math.*
 
-internal data class Song(val id: String, val title: String, val artist: String = "", val file: String = "", val duration: Long? = null, val artwork: String? = null, val spoken: Boolean = false, val playedAt: Long? = null) {
+internal data class Song(val id: String, val title: String, val artist: String = "", val file: String = "", val duration: Long? = null, val artwork: String? = null, val spoken: Boolean = false, val playedAt: Long? = null, val spokenType: String? = null) {
     override fun toString() = if (artist.isBlank()) title else "$title  —  $artist"
     companion object {
         fun online(t: OnlineTrack) = Song(t.id, t.title, t.artist.orEmpty(), duration = t.durationMs, artwork = t.thumbnailUrl)
@@ -41,7 +41,7 @@ internal class Library(private val file: File) {
             val count = p.getProperty("count", "0").toInt().coerceIn(0, 100000)
             repeat(count) { i ->
                 val id = p.getProperty("$i.id") ?: return@repeat
-                saved += Song(id, p.getProperty("$i.title", id), p.getProperty("$i.artist", ""), p.getProperty("$i.file", ""), p.getProperty("$i.duration")?.toLongOrNull(), p.getProperty("$i.artwork")?.takeIf { it.isNotBlank() }, p.getProperty("$i.spoken") == "true", p.getProperty("$i.playedAt")?.toLongOrNull())
+                saved += Song(id, p.getProperty("$i.title", id), p.getProperty("$i.artist", ""), p.getProperty("$i.file", ""), p.getProperty("$i.duration")?.toLongOrNull(), p.getProperty("$i.artwork")?.takeIf { it.isNotBlank() }, p.getProperty("$i.spoken") == "true", p.getProperty("$i.playedAt")?.toLongOrNull(), p.getProperty("$i.spokenType")?.takeIf { it in listOf("Podcasts","Audiobooks") })
             }
         }
     }
@@ -62,7 +62,7 @@ internal class Library(private val file: File) {
         val p = Properties()
         p["count"] = next.size.toString()
         next.forEachIndexed { i, s ->
-            p["$i.id"] = s.id; p["$i.title"] = s.title; p["$i.artist"] = s.artist; p["$i.file"] = s.file; p["$i.duration"] = s.duration?.toString().orEmpty(); p["$i.artwork"] = s.artwork.orEmpty(); p["$i.spoken"] = s.spoken.toString(); p["$i.playedAt"] = s.playedAt?.toString().orEmpty()
+            p["$i.id"] = s.id; p["$i.title"] = s.title; p["$i.artist"] = s.artist; p["$i.file"] = s.file; p["$i.duration"] = s.duration?.toString().orEmpty(); p["$i.artwork"] = s.artwork.orEmpty(); p["$i.spoken"] = s.spoken.toString(); p["$i.playedAt"] = s.playedAt?.toString().orEmpty(); p["$i.spokenType"] = s.spokenType.orEmpty()
         }
         val temp = File.createTempFile("library-", ".tmp", file.parentFile)
         try {
@@ -127,6 +127,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private val queueStore = Library(File(dataDir, "queue.properties"))
     private val followed = Library(File(dataDir, "spoken.properties"))
     private val spokenCollections = Library(File(dataDir, "spoken-collections.properties"))
+    private val spokenProgress = Library(File(dataDir, "spoken-progress.properties"))
     private var activeSpokenCollection: Song? = null
     private var spokenKind = "Podcasts"
     private var mediaSession: WindowsMediaSession? = null
@@ -220,7 +221,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             add(button("Search") { search.requestFocusInWindow() }); add(Box.createVerticalStrut(8))
             add(button("Last Groove") { recentSearches() }); add(Box.createVerticalStrut(8))
             add(button("Recent collections") { collectionHistory() }); add(Box.createVerticalStrut(8))
-            add(button("Jump back in") { currentPlaylist = null; searchGeneration++; show(history.saved.asReversed().distinctBy { it.id }.take(50)); status.text = "Jump back in" }); add(Box.createVerticalStrut(8))
+            add(button("Jump back in") { currentPlaylist = null; searchGeneration++; show(history.saved.asReversed().filterNot { it.spoken }.distinctBy { it.id }.take(50)); status.text = "Jump back in" }); add(Box.createVerticalStrut(8))
             add(button("Daily Mixes") { mixes() }); add(Box.createVerticalStrut(8))
             add(button("On Repeat") { onRepeat() }); add(Box.createVerticalStrut(8))
             add(button("Forgotten favourites") { forgotten() }); add(Box.createVerticalStrut(8))
@@ -235,7 +236,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             add(button("Playlists") { choosePlaylist() }); add(Box.createVerticalStrut(8))
             add(button("Downloads") { currentPlaylist = null; searchGeneration++; show(downloadLibrary.saved.filter { File(it.file).isFile }); currentDownloadView = true; status.text = "Offline downloads" }); add(Box.createVerticalStrut(8))
             add(button("Download activity") { downloadActivity() }); add(Box.createVerticalStrut(8))
-            add(button("History") { currentPlaylist = null; searchGeneration++; show(history.saved.asReversed().distinctBy { it.id }); status.text = "Recently played" }); add(Box.createVerticalStrut(8))
+            add(button("History") { currentPlaylist = null; searchGeneration++; show(history.saved.asReversed().filterNot { it.spoken }.distinctBy { it.id }); status.text = "Recently played" }); add(Box.createVerticalStrut(8))
             add(button("UK charts") { chart() }); add(Box.createVerticalStrut(8))
             add(button("Settings") { settings() }); add(Box.createVerticalStrut(8))
             add(button("Library backup") { backupMenu() }); add(Box.createVerticalStrut(8))
@@ -468,7 +469,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                     SpotifyLinks.findLink(q) != null || SpotifyLinks.parse(q) != null -> spotify.load(SpotifyLinks.findLink(q) ?: q).tracks.mapNotNull { spotify.match(it)?.let(Song::online) }
                     category == 1 -> music.searchAlbums(q).firstOrNull()?.let { music.albumTracks(it).map(Song::online) }.orEmpty()
                     category == 2 -> music.searchPlaylists(q).firstOrNull()?.let { music.albumTracks(it).map(Song::online) }.orEmpty()
-                    category == 3 -> music.searchSpoken("$q $spokenKind").map { Song.online(it).copy(spoken = true) }
+                    category == 3 -> music.searchSpoken("$q $spokenKind").map { Song.online(it).copy(spoken = true, spokenType = spokenKind) }
                     category == 4 -> music.artist(q).songs.map(Song::online)
                     else -> music.searchSongs(q).map(Song::online)
                 }
@@ -788,7 +789,11 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     }
     private fun persistSpoken() {
         val song = current ?: return
-        if (song.spoken && player.status().time() > 0) preferences.putLong("spoken.${song.id}", player.status().time())
+        if (song.spoken && player.status().time() > 0) {
+            val elapsed = player.status().time(); val duration = player.status().length()
+            val finished = duration > 0 && elapsed >= duration - minOf(5000L,duration/100)
+            preferences.putLong("spoken.${song.id}", if (finished) 0L else elapsed)
+        }
     }
     private fun persistPlayback() {
         runCatching {
@@ -874,7 +879,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         }
         if (cachedMixDay == day && cachedMixes.isNotEmpty()) { display(cachedMixes); return }
         if (offline) { status.text = "Offline mode: new mixes unavailable"; return }
-        val seeds = (history.saved.asReversed().take(15) + library.saved).filter { it.id.matches(Regex("[A-Za-z0-9_-]{11}")) }.distinctBy { it.artist.ifBlank { it.id }.lowercase() }.take(6)
+        val seeds = (history.saved.asReversed().take(15) + library.saved).filter { !it.spoken && it.id.matches(Regex("[A-Za-z0-9_-]{11}")) }.distinctBy { it.artist.ifBlank { it.id }.lowercase() }.take(6)
         status.text = "Making your mixes…"
         io.submit {
             val used = mutableSetOf<String>()
@@ -974,7 +979,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         }
     }
     private fun related() {
-        val seed = current ?: history.saved.lastOrNull()
+        val seed = current?.takeUnless { it.spoken } ?: history.saved.lastOrNull { !it.spoken }
         if (seed == null || offline || !seed.id.matches(Regex("[A-Za-z0-9_-]{11}"))) { status.text = "Play an online song to get recommendations."; return }
         currentPlaylist = null; val req = ++searchGeneration; status.text = "Finding songs like ${seed.title}…"
         io.submit {
@@ -1070,7 +1075,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     }
     private fun clearHistory() {
         if (JOptionPane.showConfirmDialog(this, "Clear listening history? Your library stays.", "History", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return
-        runCatching { history.replace(emptyList()); cachedMixes = emptyList(); cachedMixDay = ""; status.text = "Listening history cleared." }
+        runCatching { history.replace(emptyList()); recentCollections.replace(emptyList()); cachedMixes = emptyList(); cachedMixDay = ""; status.text = "Listening history cleared." }
             .onFailure { status.text = "Could not clear history." }
     }
     private fun removeDownload() {
@@ -1110,7 +1115,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private fun onRepeat() {
         currentPlaylist = null; searchGeneration++
         val after = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
-        val repeated = history.saved.filter { (it.playedAt ?: 0L) >= after }.groupBy { it.id }.values
+        val repeated = history.saved.filter { !it.spoken && (it.playedAt ?: 0L) >= after }.groupBy { it.id }.values
             .sortedByDescending { it.size }.map { it.last() }.take(50)
         show(repeated); status.text = "On Repeat — last 30 days"
     }
@@ -1118,7 +1123,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         currentPlaylist = null; searchGeneration++
         val after = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
         val recent = history.saved.filter { (it.playedAt ?: 0L) >= after }.map { it.id }.toSet()
-        show(library.saved.filterNot { it.id in recent }.take(50)); status.text = "Forgotten favourites"
+        show(library.saved.filter { !it.spoken && it.id !in recent }.take(50)); status.text = "Forgotten favourites"
     }
     private fun installTray() {
         if (!SystemTray.isSupported()) return
@@ -1232,14 +1237,14 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                         val names = albums.mapIndexed { i, a -> "${i+1}. ${a.title}" }.toTypedArray()
                         val selected = JOptionPane.showInputDialog(this, "Choose a collection", kind, JOptionPane.PLAIN_MESSAGE, null, names, names[0]) as? String ?: return@onSuccess
                         val album = albums[names.indexOf(selected)]
-                        openSpokenCollection(Song(album.url, album.title, kind, artwork = album.thumbnailUrl, spoken = true))
+                        openSpokenCollection(Song(album.url, album.title, kind, artwork = album.thumbnailUrl, spoken = true, spokenType = kind))
                     }.onFailure { status.text = "Collection search failed: ${it.message}" } }
                 }
             }
-            "Saved recordings" -> { currentPlaylist = null; searchGeneration++; show(followed.saved.filter { it.spoken && (!offline || downloadLibrary.saved.any { d -> d.id == it.id && File(d.file).isFile }) }); status.text = "Saved recordings" }
+            "Saved recordings" -> { currentPlaylist = null; searchGeneration++; show(followed.saved.filter { it.spoken && (it.spokenType ?: "Podcasts") == kind && (!offline || downloadLibrary.saved.any { d -> d.id == it.id && File(d.file).isFile }) }); status.text = "Saved recordings" }
             "Continue listening" -> {
                 currentPlaylist = null; searchGeneration++
-                val items = (history.saved + followed.saved).filter { it.spoken && preferences.getLong("spoken.${it.id}",0)>0 && (!offline || downloadLibrary.saved.any { d -> d.id == it.id && File(d.file).isFile }) }.distinctBy { it.id }
+                val items = (spokenProgress.saved + history.saved + followed.saved).filter { it.spoken && (it.spokenType ?: "Podcasts") == kind && preferences.getLong("spoken.${it.id}",0)>0 && (!offline || downloadLibrary.saved.any { d -> d.id == it.id && File(d.file).isFile }) }.distinctBy { it.id }
                 show(items); status.text = "Continue listening"
             }
             "Followed collections" -> showFollowed()
@@ -1267,7 +1272,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         if (cached.saved.isNotEmpty() || offline) display(cached.saved.toList())
         if (offline) return
         io.submit {
-            val result = runCatching { music.albumTracks(OnlineAlbum(collection.id,collection.title,null,collection.artwork,"Playlist")).map { Song.online(it).copy(spoken = true) } }
+            val result = runCatching { music.albumTracks(OnlineAlbum(collection.id,collection.title,null,collection.artwork,"Playlist")).map { Song.online(it).copy(spoken = true, spokenType = collection.spokenType ?: collection.artist.takeIf { kind -> kind in listOf("Podcasts","Audiobooks") } ?: "Podcasts") } }
             SwingUtilities.invokeLater { if (!closing && req == searchGeneration) result.onSuccess {
                 runCatching { cached.replace(it) }; display(it)
             }.onFailure { if (cached.saved.isEmpty()) status.text = "Collection unavailable: ${it.message}" } }
@@ -1279,8 +1284,8 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         }.onFailure { status.text = "Could not update followed collections" }
     }
     private fun exportSpoken(): org.json.JSONArray = org.json.JSONArray().apply {
-        (followed.saved + history.saved.filter { it.spoken }).distinctBy { it.id }.filter { it.id.matches(Regex("[A-Za-z0-9_-]{11}")) }.forEach { song ->
-            put(spokenRow(song, "Podcasts", preferences.getLong("spoken.${song.id}",0), followed.saved.any { it.id == song.id }))
+        (followed.saved + spokenProgress.saved + history.saved.filter { it.spoken }).distinctBy { it.id }.filter { it.id.matches(Regex("[A-Za-z0-9_-]{11}")) }.forEach { song ->
+            put(spokenRow(song, song.spokenType ?: "Podcasts", preferences.getLong("spoken.${song.id}",0), followed.saved.any { it.id == song.id }))
         }
     }
     private fun spokenRow(song: Song, kind: String, position: Long = 0, saved: Boolean = true) = org.json.JSONObject()
@@ -1297,7 +1302,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         fun track(row: org.json.JSONObject): Song? {
             val id = row.optString("id")
             if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return null
-            return Song(id,row.optString("title").take(2000),row.optString("artist").take(2000),duration=row.optLong("duration").takeIf { it>0 },artwork=row.optString("art").takeIf { it.startsWith("https://") },spoken=true)
+            return Song(id,row.optString("title").take(2000),row.optString("artist").take(2000),duration=row.optLong("duration").takeIf { it>0 },artwork=row.optString("art").takeIf { it.startsWith("https://") },spoken=true,spokenType=row.optString("kind").takeIf { it in listOf("Podcasts","Audiobooks") })
         }
         val rows = root.optJSONArray("spoken")
         if (rows != null) {
@@ -1307,6 +1312,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                 val row = rows.getJSONObject(i); val song = track(row) ?: continue
                 val pos = row.optLong("position").coerceAtLeast(0)
                 if (preferences.getLong("spoken.${song.id}",0)==0L) preferences.putLong("spoken.${song.id}",pos)
+                if (pos > 0) spokenProgress.add(song)
                 if (row.optBoolean("saved",true)) saved += song
             }
             followed.replace((followed.saved + saved).distinctBy { it.id })
@@ -1320,7 +1326,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                 val url = row.optString("url")
                 if (YouTubeLinks.playlistId(url)==null) continue
                 val kind = row.optString("kind").takeIf { it in listOf("Podcasts","Audiobooks") } ?: continue
-                val collection = Song(url,row.optString("title").take(2000),kind,artwork=row.optString("art").takeIf { it.startsWith("https://") },spoken=true)
+                val collection = Song(url,row.optString("title").take(2000),kind,artwork=row.optString("art").takeIf { it.startsWith("https://") },spoken=true,spokenType=kind)
                 val tracks = row.optJSONArray("tracks") ?: continue
                 require(tracks.length()<=5000)
                 val cache = spokenCache(collection)
@@ -1495,7 +1501,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             val remaining = length - elapsed
             if (!playbackStarted && elapsed >= 0) {
                 playbackStarted = true; consecutiveFailures = 0
-                current?.let { runCatching { history.recordPlay(it) } }
+                current?.let { song -> runCatching { if (song.spoken) spokenProgress.add(song) else history.recordPlay(song) } }
                 player.controls().setRate(if (current?.spoken == true) spokenSpeed else 1f)
                 chosenOutput?.let { player.audio().setOutputDevice(null, it) }
                 trayIcon?.toolTip = "Groovio — " + (current?.title ?: "Playing")
