@@ -20,7 +20,8 @@ kotlin {
             "com/groovio/app/ui/home/DesktopHomeMark.kt", "com/groovio/app/ui/browse/AlbumCard.kt",
             "com/groovio/app/data/RecentCollection.kt", "com/groovio/app/data/OnlineTrackMapping.kt", "com/groovio/app/update/AvailableUpdate.kt",
             "com/groovio/app/playback/PlayerUiState.kt", "com/groovio/app/playback/SleepTimer.kt",
-            "com/groovio/app/playback/SleepTimerController.kt"
+            "com/groovio/app/playback/SleepTimerController.kt", "com/groovio/app/playback/SpotifyImportProgress.kt",
+            "com/groovio/app/ui/search/SearchController.kt", "com/groovio/app/ui/search/SharedSearchScreen.kt"
         )
         kotlin.include("com/groovio/desktop/**", "com/groovio/app/online/DesktopYouTubeAccount.kt")
         kotlin.include("com/groovio/app/lyrics/LyricsRepository.kt", "com/groovio/app/playback/EqualizerPresets.kt", "com/groovio/app/offline/AudioTransfer.kt")

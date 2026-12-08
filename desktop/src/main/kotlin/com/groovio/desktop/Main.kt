@@ -12,6 +12,15 @@ import com.groovio.app.ui.home.HomeCardPolicy
 import com.groovio.app.ui.home.PersonalMix
 import com.groovio.app.ui.home.RelatedShelf
 import com.groovio.app.ui.home.DiscoverShelf
+import com.groovio.app.ui.search.SearchController
+import com.groovio.app.ui.search.SearchState
+import com.groovio.app.ui.search.SharedSearchScreen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import com.groovio.app.ui.player.*
 import com.groovio.app.ui.theme.GroovioTheme
 import androidx.compose.ui.awt.ComposePanel
@@ -208,6 +217,19 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     private val mainCards = JPanel(CardLayout())
     private val home = JPanel(BorderLayout())
     private var homePanel: ComposePanel? = null
+    private var searchPanel: ComposePanel? = null
+    private val searchScope = CoroutineScope(SupervisorJob()+Dispatchers.Main)
+    private val searchRefresh = MutableStateFlow(0L)
+    private val searchOffline = mutableStateOf(false)
+    private val searchController by lazy { SearchController(
+        music,spotify,searchScope,searchRefresh.map { Unit },
+        isOffline={ offline },signedIn={ false },
+        offlineSearch={ q ->
+            val downloaded=downloadLibrary.saved.filter { File(it.file).isFile && (it.title+" "+it.artist).contains(q,true) }
+            val local=localLibrary.saved.filter { File(it.file).isFile && (it.title+" "+it.artist).contains(q,true) }
+            SearchState(query=q,results=downloaded.map { OnlineTrack(it.id,it.title,it.artist,it.duration,it.artwork) },phone=local.map(::trackModel))
+        }
+    ) }
     private val homeRecent = mutableStateOf<List<Song>>(emptyList())
     private val homeLikes = mutableIntStateOf(0)
     private val homeCollections = mutableStateOf<List<RecentCollection>>(emptyList())
@@ -270,7 +292,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
             minimumSize = Dimension(185, 0)
             add(brand); add(Box.createVerticalStrut(24))
             add(button("Home") { showHome() }); add(Box.createVerticalStrut(8))
-            add(button("Search") { search.requestFocusInWindow() }); add(Box.createVerticalStrut(8))
+            add(button("Search") { openSharedSearch() }); add(Box.createVerticalStrut(8))
             add(button("Last Groove") { recentSearches() }); add(Box.createVerticalStrut(8))
             add(button("Recent collections") { collectionHistory() }); add(Box.createVerticalStrut(8))
             add(button("Jump back in") { currentPlaylist = null; searchGeneration++; show(history.saved.asReversed().filterNot { it.spoken }.distinctBy { it.id }.take(50)); status.text = "Jump back in" }); add(Box.createVerticalStrut(8))
@@ -376,6 +398,11 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
         }
         mainCards.add(home,"home")
         mainCards.add(JScrollPane(results),"tracks")
+        if (!testMode) {
+            val host=ComposePanel(); searchPanel=host
+            host.setContent { GroovioTheme { CompositionLocalProvider(LocalDesktopArt provides sharedArtPolicy.value) { sharedSearchContent() } } }
+            mainCards.add(host,"search")
+        }
         center.add(mainCards, BorderLayout.CENTER)
         center.add(JPanel(BorderLayout(8, 4)).apply {
             add(status, BorderLayout.NORTH)
@@ -735,7 +762,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                 if (job.cancelled || closing) { job.state = "Cancelled"; return@invokeLater }
                 result.onSuccess {
                     runCatching { downloadLibrary.add(it) }.onSuccess {
-                        job.progress = 100; job.state = "Complete"; status.text = "Downloaded: ${song.title}"
+                        job.progress = 100; job.state = "Complete"; searchRefresh.value++; status.text = "Downloaded: ${song.title}"
                         if (job.playAfter) { queue = listOf(song); index = 0; start(song) }
                     }.onFailure { job.state = "Failed: ${it.message}" }
                 }.onFailure { job.state = "Failed: ${it.message}"; status.text = "Download failed: ${song.title}" }
@@ -1241,12 +1268,43 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     }
     private fun shutdown() {
         if (closing) return
-        persistPlayback(); closeVideo(false); closeVisual(); fullTimer?.stop(); fullPlayer?.dispose(); sharedWindow?.dispose(); miniPanel?.dispose(); homePanel?.dispose(); closing = true; generation++; searchGeneration++
+        persistPlayback(); closeVideo(false); closeVisual(); fullTimer?.stop(); fullPlayer?.dispose(); sharedWindow?.dispose(); miniPanel?.dispose(); homePanel?.dispose(); searchPanel?.dispose(); searchScope.cancel(); closing = true; generation++; searchGeneration++
         timer.stop(); lyricTimer?.stop(); lyricDialog?.dispose(); downloadJobs.values.forEach { it.cancelled = true; it.future?.cancel(true) }; downloadExecutor.shutdownNow(); io.shutdownNow()
         trayIcon?.let { SystemTray.getSystemTray().remove(it) }; trayIcon = null
         mediaSession?.close(); mediaSession = null
         player.release(); factory.release(); dispose()
         if (testMode) { runCatching { preferences.removeNode() }; dataDir.deleteRecursively() }
+    }
+    private fun openSharedSearch() {
+        if(testMode) return
+        homeVisible=true; currentPlaylist=null; pageTitle.text="Search"; results.clearSelection(); searchGeneration++
+        searchOffline.value=offline; searchRefresh.value++
+        (mainCards.layout as CardLayout).show(mainCards,"search")
+    }
+    @Composable
+    private fun sharedSearchContent() {
+        val input by searchController.input.collectAsState()
+        val state by searchController.state.collectAsState()
+        SharedSearchScreen(
+            input,state,online=!searchOffline.value,offlineOnly=searchOffline.value,
+            onQueryChange={ searchController.onQueryChange(it) },onRetry={ searchController.retry() },
+            currentMediaId=sharedState.value.currentMediaId?.let { "yt:$it" },
+            onPlay={ tracks,i -> playHomeTracks(tracks.map(Song::online),i) },
+            onPlayStored={ tracks,i -> playHomeTracks(tracks.map(::songFromModel),i) },
+            spotifyImport=null,onPlaySpotify={ playHomeChart(it,false) },
+            onPlaySpotifyFrom={ collection,start ->
+                val req=++searchGeneration
+                io.submit {
+                    val tracks=runCatching { collection.tracks.drop(start).mapNotNull { spotify.match(it)?.let(Song::online) } }
+                    SwingUtilities.invokeLater { if(!closing && req==searchGeneration) tracks.onSuccess { if(it.isNotEmpty()) playHomeTracks(it,0) }.onFailure { status.text="Spotify matching failed" } }
+                }
+            },
+            onOpenAlbum={ openHomeAlbum(it) },onMore={ homeTrackMenu(songFromModel(it)) },
+            onDownload={ tracks,i -> tracks.getOrNull(i)?.let { download(Song.online(it),true) } },
+            onDownloadSpotify={ playHomeChart(it,true) },downloadsEnabled=downloadsEnabled && !searchOffline.value,
+            recentCollections=homeCollections.value,onOpenCollection={ c -> if(c.playlistId!=null) openHomePlaylist(c.playlistId) else if(c.tracks.isNotEmpty()) show(c.tracks.map(::songFromModel)) else c.source?.let { openHomeAlbum(OnlineAlbum(it,c.title,null,c.artworkUri,c.kind)) } },
+            onLongPressCollection={ c -> status.text=c.title },onBack={ showHome() },modifier=Modifier.background(GroovioColors.Background)
+        )
     }
     private fun trackModel(song: Song): TrackEntity = TrackEntity(
         if(song.id.matches(Regex("[A-Za-z0-9_-]{11}"))) "yt:${song.id}" else File(song.file.ifBlank { song.id }).toURI().toString(),
@@ -1265,7 +1323,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
             currentMediaId=sharedState.value.currentMediaId?.let { "yt:$it" },
             onPlayRecent={ tracks,i -> playHomeTracks(tracks.map(::songFromModel),i) },
             onOpenLiked={ showLibrary() },onOpenPlaylist={ id -> openHomePlaylist(id) },
-            onSearch={ search.requestFocusInWindow() },onOpenFiles={ showLocalHome() },
+            onSearch={ openSharedSearch() },onOpenFiles={ showLocalHome() },
             onMore={ track -> homeTrackMenu(songFromModel(track)) },
             chart=homeChart.value,onPlayChart={ chart -> playHomeChart(chart,false) },onDownloadChart={ chart -> playHomeChart(chart,true) },
             downloadsEnabled=downloadsEnabled && !offline,recentCollections=homeCollections.value,
@@ -1669,6 +1727,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
         sharedPosition.longValue = player.status().time().coerceAtLeast(0)
         sharedLiked.value = song!=null && library.saved.any { it.id==song.id }
         sharedArtPolicy.value = DesktopArtPolicy(File(dataDir,"artwork"),offline,networkUnmetered || highResolutionArt)
+        if(searchOffline.value != offline) { searchOffline.value=offline; searchRefresh.value++ }
     }
     private fun showFullPlayer() {
         if (current == null) { status.text = "Select a song first"; return }
