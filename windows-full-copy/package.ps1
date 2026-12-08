@@ -46,7 +46,11 @@ $out = New-Item -ItemType Directory -Force 'windows-full-copy/build/out'
 $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
 if (!$iscc) { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe' }
 if (!(Test-Path $iscc)) { throw 'Inno Setup compiler not found' }
-& $iscc "/DAppVersion=0.1.$env:GITHUB_RUN_NUMBER" "/DImageSource=$image" "/DAppIcon=$icon" "/O$($out.FullName)" desktop/windows-installer/Groovio.iss
+# Isolate this knowingly unadapted experiment from the working Groovio installation.
+$script = (Get-Content desktop/windows-installer/Groovio.iss -Raw).Replace('875B9D9B-1B25-4AA6-9B6A-6433FC9DA3BC','D1180ED7-A73D-46DA-8B24-D6612728F5D2').Replace('AppName=Groovio','AppName=Groovio Full Copy (unadapted)').Replace('DefaultDirName={localappdata}\Groovio\Installed','DefaultDirName={localappdata}\Groovio\FullCopy').Replace('DefaultGroupName=Groovio','DefaultGroupName=Groovio Full Copy').Replace('{userprograms}\Groovio','{userprograms}\Groovio Full Copy').Replace('{userdesktop}\Groovio','{userdesktop}\Groovio Full Copy')
+$iss = Join-Path (Resolve-Path 'windows-full-copy/build').Path 'FullCopy.iss'
+Set-Content $iss $script
+& $iscc "/DAppVersion=0.1.$env:GITHUB_RUN_NUMBER" "/DImageSource=$image" "/DAppIcon=$icon" "/O$($out.FullName)" $iss
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Rename-Item "$($out.FullName)/Groovio-Windows-x64-Setup.exe" 'Groovio-Full-Copy-UNADAPTED-Setup.exe'
 Copy-Item "$root/inventory.txt" "$($out.FullName)/inventory.txt"

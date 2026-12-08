@@ -53,7 +53,7 @@ var
 
 function InitializeSetup(): Boolean;
 begin
-  ImageSuffix := '{#AppVersion}-' + GetDateTimeString('yyyymmddhhnnss', '', '') + '-' + IntToStr(Random(1000000000));
+  ImageSuffix := '{#AppVersion}-' + GetDateTimeString('yyyymmddhhnnss', '-', '-') + '-' + IntToStr(Random(1000000000));
   Result := True;
 end;
 

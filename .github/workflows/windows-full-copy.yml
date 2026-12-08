@@ -5,6 +5,8 @@ on:
     paths:
       - 'app/**'
       - 'windows-full-copy/**'
+      - 'desktop/windows-installer/**'
+      - 'windows-wrapper/make-icon.ps1'
       - '.github/workflows/windows-full-copy.yml'
   workflow_dispatch:
 permissions:
