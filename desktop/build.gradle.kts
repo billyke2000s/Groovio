@@ -1,11 +1,24 @@
 plugins {
     kotlin("jvm") version "2.0.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
+    id("org.jetbrains.compose") version "1.7.3"
     application
 }
 kotlin {
     jvmToolchain(17)
     sourceSets.main {
         kotlin.srcDir("../app/src/main/java")
+        kotlin.include(
+            "com/groovio/app/ui/theme/Theme.kt", "com/groovio/app/ui/theme/DesktopFont.kt",
+            "com/groovio/app/ui/motion/GroovioMotion.kt",
+            "com/groovio/app/ui/player/MiniPlayer.kt", "com/groovio/app/ui/player/QueueScreen.kt",
+            "com/groovio/app/ui/player/SwipeArtwork.kt", "com/groovio/app/ui/player/SharedPlayerScreen.kt",
+            "com/groovio/app/ui/player/SharedLyricsOverlay.kt", "com/groovio/app/ui/player/Artwork.kt",
+            "com/groovio/app/ui/player/ArtworkQualityPolicy.kt", "com/groovio/app/ui/player/DesktopArtwork.kt",
+            "com/groovio/app/ui/library/LibraryComponents.kt", "com/groovio/app/data/LibraryModels.kt",
+            "com/groovio/app/playback/PlayerUiState.kt", "com/groovio/app/playback/SleepTimer.kt",
+            "com/groovio/app/playback/SleepTimerController.kt"
+        )
         kotlin.include("com/groovio/desktop/**", "com/groovio/app/online/DesktopYouTubeAccount.kt")
         kotlin.include("com/groovio/app/lyrics/LyricsRepository.kt", "com/groovio/app/playback/EqualizerPresets.kt", "com/groovio/app/offline/AudioTransfer.kt")
         listOf("NewPipeDownloader", "YouTubeMusic", "InnertubeAudio", "StreamSelector",
@@ -16,6 +29,11 @@ kotlin {
     }
 }
 dependencies {
+    implementation(compose.desktop.currentOs)
+    implementation(compose.material3)
+    implementation(compose.materialIconsExtended)
+    implementation("androidx.room:room-common:2.6.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.7.3")
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
     implementation("com.github.TeamNewPipe:nanojson:e9d656ddb49a412a5a0a5d5ef20ca7ef09549996")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

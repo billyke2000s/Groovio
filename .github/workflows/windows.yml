@@ -4,7 +4,7 @@ on:
     branches: [main, experimental, 'feature/windows-desktop']
     paths:
       - 'desktop/**'
-      - 'app/src/main/java/com/groovio/app/online/**'
+      - 'app/src/main/java/com/groovio/app/**'
       - '.github/workflows/windows.yml'
       - 'gradle/wrapper/**'
   workflow_dispatch:
@@ -72,9 +72,12 @@ jobs:
           $env:GROOVIO_VLC_DIR = "$inputDir/vlc"
           .\gradlew.bat -p desktop --no-daemon run --args="--smoke-test"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\gradlew.bat -p desktop --no-daemon run --args="--write-windows-icon build/groovio.ico"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $icon = (Resolve-Path 'desktop/build/groovio.ico').Path
           Remove-Item Env:GROOVIO_VLC_DIR
           $version = "0.1.$env:GITHUB_RUN_NUMBER"
-          jpackage --type app-image --name Groovio --input $inputDir --main-jar groovio-desktop.jar --main-class com.groovio.desktop.MainKt --dest package --app-version $version --vendor Groovio --add-modules java.se,jdk.unsupported,jdk.crypto.ec,jdk.localedata
+          jpackage --type app-image --name Groovio --icon $icon --input $inputDir --main-jar groovio-desktop.jar --main-class com.groovio.desktop.MainKt --dest package --app-version $version --vendor Groovio --add-modules java.se,jdk.unsupported,jdk.crypto.ec,jdk.localedata
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $smoke = Start-Process -FilePath (Resolve-Path 'package/Groovio/Groovio.exe').Path -ArgumentList '--smoke-test' -PassThru
           if (!$smoke.WaitForExit(30000)) { $smoke.Kill(); throw 'Packaged player smoke test timed out' }

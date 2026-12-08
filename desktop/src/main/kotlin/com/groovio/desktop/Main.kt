@@ -1,6 +1,25 @@
 package com.groovio.desktop
 
 import com.groovio.app.online.*
+import com.groovio.app.playback.PlayerUiState
+import com.groovio.app.playback.QueueEntry
+import com.groovio.app.playback.SleepTimerController
+import com.groovio.app.data.PlaylistSummary
+import com.groovio.app.ui.player.*
+import com.groovio.app.ui.theme.GroovioTheme
+import androidx.compose.ui.awt.ComposePanel
+import androidx.compose.runtime.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box as ComposeBox
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Modifier
+import com.groovio.app.ui.theme.GroovioColors
 import com.groovio.app.lyrics.*
 import com.groovio.app.playback.EqualizerPresets
 import com.groovio.app.offline.AudioTransfer
@@ -205,6 +224,14 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     private var current: Song? = null
     private var adjusting = false
     private var seekWasDragging = false
+    private val sharedState = mutableStateOf(PlayerUiState())
+    private val sharedPosition = mutableLongStateOf(0L)
+    private val sharedLiked = mutableStateOf(false)
+    private val sharedPlaylists = mutableStateOf<List<PlaylistSummary>>(emptyList())
+    private val sharedArtPolicy = mutableStateOf(DesktopArtPolicy(File(dataDir,"artwork"),true,false))
+    private val sharedSleep = SleepTimerController()
+    private var sharedWindow: JDialog? = null
+    private var miniPanel: ComposePanel? = null
     private val timer = Timer(350) { updateProgress() }
 
     init {
@@ -216,6 +243,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
             background = bg; border = EmptyBorder(20, 20, 20, 20)
         }
         contentPane = root
+        iconImage = WindowsBrand.image(64)
         val brand = JLabel("Groovio").apply { foreground = coral; font = Font("SansSerif", Font.BOLD, 32) }
         val nav = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
@@ -359,7 +387,21 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
             }, BorderLayout.SOUTH)
         }
         for (check in listOf(shuffle)) { check.foreground = textColor; check.background = panel }
-        root.add(controls, BorderLayout.SOUTH)
+        root.add(JPanel(BorderLayout(0,6)).apply {
+            add(controls,BorderLayout.CENTER)
+            if (!testMode) {
+                val host = ComposePanel().apply { preferredSize = Dimension(500,66) }
+                miniPanel = host
+                host.setContent {
+                    GroovioTheme {
+                        CompositionLocalProvider(LocalDesktopArt provides sharedArtPolicy.value) {
+                            if (sharedState.value.hasItem) MiniPlayer(sharedState.value, sharedPosition.longValue, { showFullPlayer() }, { play.doClick() }, { move(1) }, { move(-1) })
+                        }
+                    }
+                }
+                add(host,BorderLayout.SOUTH)
+            }
+        }, BorderLayout.SOUTH)
         play.addActionListener {
             if (resolving) { stop() }
             else if (player.status().isPlaying) player.controls().pause()
@@ -379,7 +421,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
         player.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
             override fun finished(mediaPlayer: MediaPlayer) { SwingUtilities.invokeLater {
                 if (!closing && !resolving) {
-                    if (repeatMode == 1) current?.let { start(it, 0) } else move(1, true)
+                    if (sharedSleep.consumeEndOfTrack()) { stop(); status.text = "Sleep timer finished." } else if (repeatMode == 1) current?.let { start(it, 0) } else move(1, true)
                 }
             } }
             override fun error(mediaPlayer: MediaPlayer) { SwingUtilities.invokeLater {
@@ -1157,12 +1199,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     private fun installTray() {
         if (!SystemTray.isSupported()) return
         runCatching {
-            val image = java.awt.image.BufferedImage(32, 32, java.awt.image.BufferedImage.TYPE_INT_ARGB)
-            val g = image.createGraphics()
-            try {
-                g.color = coral; g.fillRoundRect(0, 0, 32, 32, 12, 12)
-                g.color = bg; g.font = Font("SansSerif", Font.BOLD, 24); g.drawString("G", 6, 25)
-            } finally { g.dispose() }
+            val image = WindowsBrand.image(32)
             val menu = PopupMenu()
             fun item(label: String, action: () -> Unit) { menu.add(MenuItem(label).apply { addActionListener { SwingUtilities.invokeLater { if (!closing) action() } } }) }
             item("Open Groovio") { isVisible = true; toFront() }
@@ -1181,7 +1218,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     }
     private fun shutdown() {
         if (closing) return
-        persistPlayback(); closeVideo(false); closeVisual(); fullTimer?.stop(); fullPlayer?.dispose(); closing = true; generation++; searchGeneration++
+        persistPlayback(); closeVideo(false); closeVisual(); fullTimer?.stop(); fullPlayer?.dispose(); sharedWindow?.dispose(); miniPanel?.dispose(); closing = true; generation++; searchGeneration++
         timer.stop(); lyricTimer?.stop(); lyricDialog?.dispose(); downloadJobs.values.forEach { it.cancelled = true; it.future?.cancel(true) }; downloadExecutor.shutdownNow(); io.shutdownNow()
         trayIcon?.let { SystemTray.getSystemTray().remove(it) }; trayIcon = null
         mediaSession?.close(); mediaSession = null
@@ -1498,7 +1535,100 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
             }
         }
     }
+    private fun playlistFiles(): List<File> = playlists.listFiles { f -> f.isFile && f.extension == "properties" }?.sortedBy { it.name }.orEmpty()
+    private fun syncSharedPlaylists() {
+        sharedPlaylists.value = playlistFiles().mapIndexed { i, file -> PlaylistSummary(i.toLong(),file.nameWithoutExtension,Library(file).saved.size) }
+    }
+    private fun updateSharedState() {
+        rebuildShuffle()
+        val order = if (shuffle.isSelected) shuffleOrder else queue.indices.toList()
+        val next = QueueTraversal.next(order,index,1,repeatMode==2)
+        val previous = QueueTraversal.next(order,index,-1,repeatMode==2)
+        val song = current
+        val duration = player.status().length().takeIf { it>0 } ?: song?.duration
+        sharedState.value = PlayerUiState(
+            connected = true, hasItem = song!=null, title = song?.title.orEmpty(), artist = song?.artist,
+            artworkUri = song?.artwork, isPlaying = player.status().isPlaying, isBuffering = resolving,
+            durationMs = duration, hasNext = next!=null, hasPrevious = previous!=null,
+            nextArtworkUri = next?.let { queue.getOrNull(it)?.artwork }, previousArtworkUri = previous?.let { queue.getOrNull(it)?.artwork },
+            shuffle = shuffle.isSelected, repeatMode = repeatMode, audioLabel = info.text.takeIf { it.isNotBlank() && it != song?.artist },
+            queue = queue.mapIndexed { i,t -> QueueEntry(i,t.title,t.artist) }, upcomingIndices = order.drop((order.indexOf(index)+1).coerceAtLeast(0)),
+            currentIndex = index, currentMediaId = song?.id)
+        sharedPosition.longValue = player.status().time().coerceAtLeast(0)
+        sharedLiked.value = song!=null && library.saved.any { it.id==song.id }
+        sharedArtPolicy.value = DesktopArtPolicy(File(dataDir,"artwork"),offline,networkUnmetered || highResolutionArt)
+    }
     private fun showFullPlayer() {
+        if (current == null) { status.text = "Select a song first"; return }
+        sharedWindow?.let { if (it.isDisplayable) { it.toFront(); return } }
+        syncSharedPlaylists(); updateSharedState()
+        val dialog = JDialog(this,"Groovio — Now playing",false)
+        dialog.iconImage = WindowsBrand.image(64)
+        val host = ComposePanel()
+        sharedWindow = dialog
+        host.setContent {
+            GroovioTheme {
+                CompositionLocalProvider(LocalDesktopArt provides sharedArtPolicy.value) {
+                    var queueOpen by remember { mutableStateOf(false) }
+                    val sleep by sharedSleep.state.collectAsState()
+                    Column(Modifier.fillMaxSize().background(GroovioColors.Background)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { showLegacyLandscapePlayer() }) { Text("Landscape / video") }
+                        }
+                        ComposeBox(Modifier.weight(1f).fillMaxWidth()) {
+                            if (queueOpen) QueueScreen(
+                                state = sharedState.value, onBack = { queueOpen = false },
+                                onPlayAt = { i -> if (i in queue.indices) { index=i; start(queue[i]); updateSharedState() } },
+                                onRemoveAt = { i ->
+                                    if (i in queue.indices && i!=index) { queue=queue.filterIndexed { n,_ -> n!=i }; if(i<index) index--; persistPlayback(); updateSharedState() }
+                                },
+                                onMove = { from,to ->
+                                    if (!shuffle.isSelected && from in queue.indices && to in queue.indices && from!=index) {
+                                        val next=queue.toMutableList(); next.add(to,next.removeAt(from))
+                                        index=when { from<index && to>=index -> index-1; from>index && to<=index -> index+1; else -> index }
+                                        queue=next; persistPlayback(); updateSharedState()
+                                    }
+                                })
+                            else SharedPlayerScreen(
+                                state = sharedState.value, positionMs = sharedPosition.longValue, onCollapse = { dialog.dispose() },
+                                onOpenQueue = { queueOpen = true }, onTogglePlay = { play.doClick() },
+                                onSeek = { if (player.status().isSeekable) player.controls().setTime(it) },
+                                onNext = { move(1) }, onPrevious = { move(-1) },
+                                onToggleShuffle = { shuffle.doClick(); updateSharedState() },
+                                onCycleRepeat = { repeat.doClick(); updateSharedState() },
+                                isFavourite = sharedLiked.value, onToggleFavourite = { current?.let(::toggleSave); updateSharedState() },
+                                playlists = sharedPlaylists.value,
+                                onAddToPlaylist = { id -> current?.let { song -> playlistFiles().getOrNull(id.toInt())?.let { Library(it).add(song) } }; syncSharedPlaylists() },
+                                onAddToNewPlaylist = { name -> current?.let { song ->
+                                    val valid = name.trim().takeIf { it.matches(Regex("[a-zA-Z0-9 _-]{1,80}")) }
+                                    if (valid != null) Library(File(playlists,"$valid.properties")).add(song)
+                                }; syncSharedPlaylists() },
+                                onOpenArtist = { artist -> search.text=artist; mode.selectedIndex=4; runSearch(); dialog.dispose() },
+                                sleepTimer = sleep, onSetSleepTimer = { sleepAt=0; sharedSleep.set(it) },
+                                onSetSpeed = { speed -> spokenSpeed=speed; player.controls().setRate(speed); preferences.putFloat("spokenSpeed",speed) },
+                                onOpenOutput = { selectOutput() },
+                                lyricsContent = { tint,dismiss -> SharedLyricsOverlay(
+                                    sharedState.value,sharedPosition.longValue,tint,
+                                    { if(player.status().isSeekable) player.controls().setTime(it) },dismiss,
+                                    load = { track -> if(!offline) lyricsRepository.load(track) else {
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            val identity=listOf(track.mediaId,track.title,track.artist,track.durationMs?:0L).joinToString("|")
+                                            val digest=java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString("") { "%02x".format(it) }
+                                            val cache=File(dataDir,"lyrics/$digest.json")
+                                            val doc=if(cache.isFile) lyricsRepository.decode(cache.readText(),track) else null
+                                            if(doc==null) LyricsLookup.Missing else LyricsLookup.Found(doc)
+                                        }
+                                    } }) })
+                        }
+                    }
+                }
+            }
+        }
+        dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
+        dialog.addWindowListener(object : WindowAdapter() { override fun windowClosed(e: WindowEvent) { host.dispose(); if(sharedWindow===dialog) sharedWindow=null } })
+        dialog.add(host); dialog.setSize(480,880); dialog.setLocationRelativeTo(this); dialog.isVisible=true
+    }
+    private fun showLegacyLandscapePlayer() {
         fullPlayer?.let { if (it.isDisplayable) { it.isVisible = true; it.toFront(); return } }
         val dialog = JDialog(this, "Groovio — Now playing", false)
         fullPlayer = dialog
@@ -1557,8 +1687,10 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     private fun time(ms: Long): String { val seconds = ms.coerceAtLeast(0) / 1000; return "%d:%02d".format(seconds / 60, seconds % 60) }
     private fun updateProgress() {
         if (closing) return
+        updateSharedState()
         mediaSession?.update(current?.title.orEmpty(), current?.artist.orEmpty(), if (player.status().isPlaying) "playing" else if (current == null) "closed" else "paused", player.status().time(), player.status().length())
         if (System.currentTimeMillis() - networkCheckedAt > 30000) refreshNetwork()
+        if (sharedSleep.remainingMs() == 0L) { sharedSleep.clear(); stop(); status.text = "Sleep timer finished." }
         if (sleepAt > 0 && System.currentTimeMillis() >= sleepAt) { sleepAt = 0; stop(); status.text = "Sleep timer finished." }
         if (resolving) return
         val length = player.status().length()
@@ -1623,6 +1755,7 @@ private fun smokeTest() {
 
 fun main(args: Array<String>) {
     setupVlc()
+    if ("--write-windows-icon" in args) { WindowsBrand.writeIco(File(args.last())); return }
     if ("--smoke-test" in args) { smokeTest(); return }
     if ("--ui-smoke-test" in args) {
         SwingUtilities.invokeAndWait { uiDefaults(); Desktop(MediaPlayerFactory("--no-video", "--aout=dummy"), true).verifyStartup() }
