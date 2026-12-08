@@ -1,0 +1,93 @@
+name: Windows desktop preview
+on:
+  push:
+    branches: [main, experimental, 'feature/windows-desktop']
+    paths:
+      - 'desktop/**'
+      - 'app/src/main/java/com/groovio/app/online/**'
+      - '.github/workflows/windows.yml'
+      - 'gradle/wrapper/**'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a separate Windows preview release after tests pass'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          architecture: x64
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test and assemble desktop
+        shell: pwsh
+        run: |
+          .\gradlew.bat -p desktop --no-daemon test installDist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Download and verify VLC runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.zip'
+          Invoke-WebRequest $base -OutFile vlc.zip
+          $expected = ((Invoke-WebRequest "$base.sha256").Content -split '\s+')[0]
+          if ($expected -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash vlc.zip -Algorithm SHA256).Hash -ne $expected) { throw 'VLC checksum mismatch' }
+          Expand-Archive vlc.zip -DestinationPath vlc-extracted
+          $vlc = Get-ChildItem vlc-extracted -Filter libvlc.dll -Recurse | Select-Object -First 1
+          if (!$vlc) { throw 'VLC runtime missing' }
+          $inputDir = 'desktop/build/install/groovio-desktop/lib'
+          Copy-Item $vlc.Directory.FullName "$inputDir/vlc" -Recurse
+          Copy-Item LICENSE "$inputDir/Groovio-LICENSE.txt"
+          Copy-Item desktop/THIRD_PARTY.md "$inputDir/THIRD_PARTY.md"
+          if (!(Test-Path "$inputDir/vlc/plugins")) { throw 'VLC plugins missing' }
+      - name: Package and smoke-test Windows application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inputDir = (Resolve-Path 'desktop/build/install/groovio-desktop/lib').Path
+          $env:GROOVIO_VLC_DIR = "$inputDir/vlc"
+          .\gradlew.bat -p desktop --no-daemon run --args="--smoke-test"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item Env:GROOVIO_VLC_DIR
+          jpackage --type app-image --name Groovio --input $inputDir --main-jar groovio-desktop.jar --main-class com.groovio.desktop.MainKt --dest package --app-version 0.1.0 --vendor Groovio --add-modules java.se,jdk.unsupported,jdk.crypto.ec,jdk.localedata
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $smoke = Start-Process -FilePath (Resolve-Path 'package/Groovio/Groovio.exe').Path -ArgumentList '--smoke-test' -PassThru
+          if (!$smoke.WaitForExit(30000)) { $smoke.Kill(); throw 'Packaged player smoke test timed out' }
+          if ($smoke.ExitCode -ne 0) { throw "Packaged smoke test failed: $($smoke.ExitCode)" }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Compress-Archive -Path package/Groovio -DestinationPath out/Groovio-Windows-x64-portable.zip
+          jpackage --type exe --name Groovio --app-image package/Groovio --dest out --app-version 0.1.0 --vendor Groovio --win-menu --win-shortcut --win-dir-chooser
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = Get-ChildItem out -Filter '*.exe' | Select-Object -First 1
+          if (!$setup) { throw 'Windows installer missing' }
+          Rename-Item $setup.FullName 'Groovio-Windows-x64-Setup.exe'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Groovio-Windows-x64
+          path: out/*
+          if-no-files-found: error
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Groovio-Windows-x64
+          path: out
+      - name: Publish Windows preview without replacing Android stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="windows-preview-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Groovio Windows preview" --notes "Initial Windows desktop preview for x64. Includes Java and VLC; Android feature parity and online playback are not yet verified."
