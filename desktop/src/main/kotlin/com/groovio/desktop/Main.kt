@@ -124,6 +124,11 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private val followed = Library(File(dataDir, "spoken.properties"))
     private var lastProgressSave = 0L
     private var pendingSeek = -1L
+    private var normalise = false
+    private var fadeSeconds = 0
+    private var videoWindow: JDialog? = null
+    private var videoPlayer: uk.co.caprica.vlcj.player.embedded.EmbeddedMediaPlayer? = null
+    private var videoGeneration = 0
     private var cachedMixDay = ""
     private var cachedMixes = emptyList<Pair<String, List<Song>>>()
     private val io = Executors.newFixedThreadPool(3) { r -> Thread(r, "groovio-network").apply { isDaemon = true } }
@@ -164,11 +169,13 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         val nav = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
             border = EmptyBorder(16, 12, 16, 12)
-            preferredSize = Dimension(190, 0)
+            minimumSize = Dimension(185, 0)
             add(brand); add(Box.createVerticalStrut(24))
             add(button("Search") { search.requestFocusInWindow() }); add(Box.createVerticalStrut(8))
             add(button("Jump back in") { currentPlaylist = null; searchGeneration++; show(history.saved.asReversed().take(50)); status.text = "Jump back in" }); add(Box.createVerticalStrut(8))
             add(button("Daily Mixes") { mixes() }); add(Box.createVerticalStrut(8))
+            add(button("More like this") { related() }); add(Box.createVerticalStrut(8))
+            add(button("Discover") { discover() }); add(Box.createVerticalStrut(8))
             add(button("Followed shows") { currentPlaylist = null; searchGeneration++; show(followed.saved); status.text = "Followed podcasts and audiobooks" }); add(Box.createVerticalStrut(8))
             add(button("Your Library") { showLibrary() }); add(Box.createVerticalStrut(8))
             add(button("Open audio files") { openFiles() }); add(Box.createVerticalStrut(8))
@@ -182,7 +189,9 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             add(art); add(Box.createVerticalGlue())
             add(JLabel("Windows preview"))
         }
-        root.add(nav, BorderLayout.WEST)
+        root.add(JScrollPane(nav, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER).apply {
+            preferredSize = Dimension(205, 0); border = null
+        }, BorderLayout.WEST)
         val center = JPanel(BorderLayout(8, 12)).apply { border = EmptyBorder(14, 14, 14, 14) }
         val searchRow = JPanel(BorderLayout(8, 0)).apply {
             add(mode, BorderLayout.WEST); add(search, BorderLayout.CENTER); add(button("Search music") { runSearch() }, BorderLayout.EAST)
@@ -222,7 +231,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             add(JPanel(BorderLayout(8, 0)).apply { add(seek, BorderLayout.CENTER); add(clock, BorderLayout.EAST) }, BorderLayout.CENTER)
             add(JPanel(FlowLayout(FlowLayout.CENTER, 12, 4)).apply {
                 add(button("Previous") { move(-1) }); add(play); add(button("Next") { move(1) })
-                add(button("Stop") { stop() }); add(button("Lyrics") { lyrics() }); add(button("Queue") { currentPlaylist = null; searchGeneration++; show(queue) })
+                add(button("Stop") { stop() }); add(button("Video") { openVideo() }); add(button("Lyrics") { lyrics() }); add(button("Queue") { currentPlaylist = null; searchGeneration++; show(queue) })
                 add(button("Save") { current?.let(::toggleSave) })
                 add(shuffle); add(repeat); add(JLabel("Volume")); add(volume)
             }, BorderLayout.SOUTH)
@@ -257,12 +266,14 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         })
         addWindowListener(object : WindowAdapter() {
             override fun windowClosing(e: WindowEvent) {
-                persistPlayback(); closing = true; generation++; searchGeneration++; timer.stop(); lyricTimer?.stop(); lyricDialog?.dispose(); io.shutdownNow()
+                persistPlayback(); closeVideo(false); closing = true; generation++; searchGeneration++; timer.stop(); lyricTimer?.stop(); lyricDialog?.dispose(); io.shutdownNow()
                 player.release(); factory.release(); dispose()
             }
         })
         offline = preferences.getBoolean("offline", false)
         dataSaver = preferences.getBoolean("dataSaver", false)
+        normalise = preferences.getBoolean("normalise", false)
+        fadeSeconds = preferences.getInt("fadeSeconds", 0).coerceIn(0, 12)
         volume.value = preferences.getInt("volume", 80).coerceIn(0,100)
         shuffle.isSelected = preferences.getBoolean("shuffle", false)
         repeat.isSelected = preferences.getBoolean("repeat", false)
@@ -311,6 +322,9 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         currentPlaylist = null
         if (offline) { status.text = "Offline mode: search is disabled"; return }
         val category = mode.selectedIndex
+        if (category in 1..2 && YouTubeLinks.videoId(q) == null && YouTubeLinks.playlistId(q) == null && SpotifyLinks.findLink(q) == null && SpotifyLinks.parse(q) == null) {
+            browseCollections(q, category == 2, request); return
+        }
         status.text = "Searching…"
         io.submit {
             val answer = runCatching {
@@ -350,6 +364,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         index = next; start(queue[index])
     }
     private fun start(song: Song, resume: Long = if (song.spoken) preferences.getLong("spoken.${song.id}", 0L) else 0L) {
+        closeVideo(false)
         persistSpoken()
         pendingSeek = resume
         stop()
@@ -362,7 +377,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                 val local = song.file.ifBlank { downloaded?.file.orEmpty() }
                 if (local.isNotBlank()) {
                     val file = File(local); check(file.isFile) { "Local file no longer exists" }
-                    ResolvedAudio(file.toURI().toString(), null, 0, emptyMap(), System.currentTimeMillis())
+                    ResolvedAudio(file.absolutePath, null, 0, emptyMap(), System.currentTimeMillis())
                 } else {
                     check(!offline) { "This song is not downloaded" }; music.invalidate(song.id); music.resolve(song.id, song.spoken)
                 }
@@ -377,7 +392,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                                 "referer" -> ":http-referrer=$value"
                                 else -> null
                             }
-                        }.toTypedArray()
+                        }.plus(if (normalise) listOf(":audio-filter=normvol") else emptyList()).plus(":no-video").toTypedArray()
                         val details = listOfNotNull(source.codec?.uppercase(Locale.ROOT), source.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" })
                         info.text = (listOf(song.artist) + details).filter { it.isNotBlank() }.joinToString(" · ")
                         if (player.media().play(source.url, *opts)) {
@@ -486,18 +501,25 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private fun settings() {
         val off = JCheckBox("Offline only", offline)
         val saver = JCheckBox("Data saver", dataSaver)
+        val norm = JCheckBox("Volume normalisation (next track)", normalise)
+        val fade = JSpinner(SpinnerNumberModel(fadeSeconds, 0, 12, 1))
         val presets = JComboBox(EqualizerPresets.all.map { it.name }.toTypedArray())
         val sliders = List(5) { JSlider(-10, 10, preferences.getInt("eq$it", 0).coerceIn(-10, 10)).apply { majorTickSpacing = 5; paintTicks = true; paintLabels = true } }
         presets.addActionListener { EqualizerPresets.all[presets.selectedIndex].bands.forEachIndexed { i, v -> sliders[i].value = v } }
         val sleep = JSpinner(SpinnerNumberModel(0, 0, 720, 5))
         val controls = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
-            add(off); add(saver); add(JLabel("Equaliser preset")); add(presets)
+            add(off); add(saver); add(norm)
+            add(JLabel("End-of-track fade (seconds; 0 off)")); add(fade)
+            add(button("Windows sound output") { runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI("ms-settings:sound")) }.onFailure { status.text = "Open Windows Settings → System → Sound." } })
+            add(JLabel("Equaliser preset")); add(presets)
             listOf("Bass","Low mid","Mid","High mid","Treble").forEachIndexed { i, label -> add(JLabel(label)); add(sliders[i]) }
             add(JLabel("Sleep timer (minutes; 0 disables)")); add(sleep)
         }
         if (JOptionPane.showConfirmDialog(this, controls, "Settings", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION) {
             offline = off.isSelected; dataSaver = saver.isSelected; music.clearCache()
+            normalise = norm.isSelected; fadeSeconds = fade.value as Int
+            preferences.putBoolean("normalise", normalise); preferences.putInt("fadeSeconds", fadeSeconds)
             applyEq(sliders.map { it.value })
             sliders.forEachIndexed { i, slider -> preferences.putInt("eq$i", slider.value) }
             preferences.putBoolean("offline", offline); preferences.putBoolean("dataSaver", dataSaver)
@@ -677,6 +699,101 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             }
         }
     }
+    private fun browseCollections(q: String, playlist: Boolean, req: Int) {
+        status.text = "Finding collections…"
+        io.submit {
+            val found = runCatching { if (playlist) music.searchPlaylists(q) else music.searchAlbums(q) }
+            SwingUtilities.invokeLater {
+                if (!closing && req == searchGeneration) found.onSuccess { albums ->
+                    if (albums.isEmpty()) { status.text = "No collections found"; return@onSuccess }
+                    val names = albums.mapIndexed { i, a -> "${i + 1}. ${a.title} — ${a.artist.orEmpty()}" }.toTypedArray()
+                    val selected = JOptionPane.showInputDialog(this, "Choose a collection", "Discover", JOptionPane.PLAIN_MESSAGE, null, names, names[0]) as? String ?: return@onSuccess
+                    val album = albums[names.indexOf(selected)]
+                    status.text = "Loading ${album.title}…"
+                    io.submit {
+                        val tracks = runCatching { music.albumTracks(album).map(Song::online) }
+                        SwingUtilities.invokeLater { if (!closing && req == searchGeneration) tracks.onSuccess { show(it); status.text = "${album.title}: ${it.size} tracks" }.onFailure { status.text = "Collection unavailable: ${it.message}" } }
+                    }
+                }.onFailure { status.text = "Search failed: ${it.message}" }
+            }
+        }
+    }
+    private fun related() {
+        val seed = current ?: history.saved.lastOrNull()
+        if (seed == null || offline || !seed.id.matches(Regex("[A-Za-z0-9_-]{11}"))) { status.text = "Play an online song to get recommendations."; return }
+        currentPlaylist = null; val req = ++searchGeneration; status.text = "Finding songs like ${seed.title}…"
+        io.submit {
+            val found = runCatching { music.related(seed.id).map(Song::online) }
+            SwingUtilities.invokeLater { if (!closing && req == searchGeneration) found.onSuccess { show(it); status.text = "More like ${seed.title}" }.onFailure { status.text = "Recommendations failed: ${it.message}" } }
+        }
+    }
+    private fun discover() {
+        val genres = arrayOf("New music", "Pop", "Rock", "Electronic", "Hip-hop", "Indie", "Jazz", "Classical", "R&B", "Metal", "Dance", "Acoustic")
+        val chosen = JOptionPane.showInputDialog(this, "Browse a genre", "Discover", JOptionPane.PLAIN_MESSAGE, null, genres, genres[0]) as? String ?: return
+        search.text = chosen; mode.selectedIndex = 1; runSearch()
+    }
+    private fun closeVideo(resumeAudio: Boolean) {
+        videoGeneration++
+        val p = videoPlayer
+        val position = p?.status()?.time() ?: -1L
+        videoPlayer = null
+        p?.release()
+        videoWindow?.dispose(); videoWindow = null
+        if (resumeAudio && current != null && position >= 0 && !closing) start(current!!, position)
+    }
+    private fun openVideo() {
+        val song = current ?: results.selectedValue ?: return
+        if (song.file.isBlank() && offline) { status.text = "Online video is unavailable in offline mode."; return }
+        val position = player.status().time().coerceAtLeast(0)
+        closeVideo(false); val request = ++videoGeneration
+        status.text = "Looking for video…"
+        io.submit {
+            val result = runCatching {
+                if (song.file.isNotBlank()) {
+                    check(File(song.file).isFile) { "File no longer exists" }; song.file to emptyList<String>()
+                } else {
+                    val service = org.schabi.newpipe.extractor.ServiceList.YouTube
+                    val stream = org.schabi.newpipe.extractor.stream.StreamInfo.getInfo(service, service.streamLHFactory.fromId(song.id).url)
+                    val selected = stream.videoStreams.filter { it.isUrl && it.deliveryMethod == org.schabi.newpipe.extractor.stream.DeliveryMethod.PROGRESSIVE_HTTP }
+                        .maxByOrNull { Regex("\\d+").find(it.resolution.orEmpty())?.value?.toIntOrNull() ?: 0 }
+                        ?: error("No compatible combined video and audio source")
+                    selected.content to listOfNotNull(StreamUserAgents.forNewPipeUrl(selected.content)?.let { ":http-user-agent=$it" })
+                }
+            }
+            SwingUtilities.invokeLater {
+                if (!closing && request == videoGeneration) result.onSuccess { (url, opts) ->
+                    val videoFactory = factory
+                    val embedded = videoFactory.mediaPlayers().newEmbeddedMediaPlayer()
+                    videoPlayer = embedded
+                    val canvas = Canvas().apply { background = Color.BLACK }
+                    val dialog = JDialog(this, "Groovio video — ${song.title}", false)
+                    videoWindow = dialog
+                    dialog.defaultCloseOperation = JDialog.DO_NOTHING_ON_CLOSE
+                    dialog.layout = BorderLayout()
+                    dialog.add(canvas, BorderLayout.CENTER)
+                    dialog.add(JPanel(FlowLayout()).apply {
+                        add(button("Play / pause") { embedded.controls().pause() })
+                        add(button("Back 10s") { embedded.controls().skipTime(-10000) })
+                        add(button("Forward 10s") { embedded.controls().skipTime(10000) })
+                        add(button("Back to music") { closeVideo(true) })
+                    }, BorderLayout.SOUTH)
+                    dialog.addWindowListener(object : WindowAdapter() { override fun windowClosing(e: WindowEvent) { closeVideo(true) } })
+                    embedded.videoSurface().set(videoFactory.videoSurfaces().newVideoSurface(canvas))
+                    dialog.setSize(900, 540); dialog.setLocationRelativeTo(this); dialog.isVisible = true
+                    stop()
+                    current = song
+                    embedded.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
+                        override fun playing(mediaPlayer: MediaPlayer) {
+                            if (position > 0) mediaPlayer.submit { mediaPlayer.controls().setTime(position) }
+                        }
+                        override fun error(mediaPlayer: MediaPlayer) { SwingUtilities.invokeLater { if (videoPlayer === embedded) { status.text = "Video playback failed"; closeVideo(false) } } }
+                    })
+                    if (!embedded.media().play(url, *opts.toTypedArray())) { closeVideo(false); status.text = "Video could not open" }
+                    else { embedded.audio().setVolume(volume.value); status.text = "Video player open" }
+                }.onFailure { status.text = "Video unavailable: ${it.message}" }
+            }
+        }
+    }
     private fun time(ms: Long): String { val seconds = ms.coerceAtLeast(0) / 1000; return "%d:%02d".format(seconds / 60, seconds % 60) }
     private fun updateProgress() {
         if (closing) return
@@ -688,6 +805,12 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             pendingSeek = -1
         }
         val elapsed = player.status().time()
+        if (player.status().isPlaying) {
+            val remaining = length - elapsed
+            val gain = if (fadeSeconds > 0 && length > 0 && remaining in 0..(fadeSeconds * 1000L)) remaining.toDouble() / (fadeSeconds * 1000L) else 1.0
+            val target = (volume.value * gain).roundToInt().coerceIn(0, 100)
+            if (player.audio().volume() != target) player.audio().setVolume(target)
+        }
         if (System.currentTimeMillis() - lastProgressSave >= 15000) {
             lastProgressSave = System.currentTimeMillis(); persistPlayback()
         }
@@ -711,7 +834,7 @@ private fun smokeTest() {
         AudioInputStream(bytes.inputStream(), format, (bytes.size / 2).toLong()).use {
             AudioSystem.write(it, AudioFileFormat.Type.WAVE, temp)
         }
-        check(player.media().play(temp.toURI().toString())) { "VLC rejected test audio" }
+        check(player.media().play(temp.absolutePath)) { "VLC rejected test audio" }
         val deadline = System.nanoTime() + 12_000_000_000L
         while (player.status().time() < 200 && System.nanoTime() < deadline) Thread.sleep(50)
         check(player.status().time() >= 200) { "VLC did not advance through test audio" }
@@ -727,7 +850,7 @@ fun main(args: Array<String>) {
     SwingUtilities.invokeLater {
         uiDefaults()
         try {
-            val factory = MediaPlayerFactory("--no-video", "--no-video-title-show")
+            val factory = MediaPlayerFactory("--no-video-title-show")
             Desktop(factory).isVisible = true
         } catch (e: Throwable) {
             JOptionPane.showMessageDialog(null, "Could not initialise VLC playback: " + (e.message ?: e.javaClass.simpleName), "Groovio startup error", JOptionPane.ERROR_MESSAGE)

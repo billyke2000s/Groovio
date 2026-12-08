@@ -7,7 +7,7 @@ Android application source and its release workflow remain unchanged.
 |---|---|
 | Online song search and source resolution | Shared Kotlin implementation |
 | Spotify metadata links | Shared matcher and importer |
-| Album/playlist/artist discovery | Basic first-result or top-songs view; needs collection browsing |
+| Album/playlist/artist discovery | Album/playlist chooser and artist top songs |
 | UK chart discovery | Shared chart source and matching |
 | Local playback, volume, seek, shuffle, repeat, queue | VLC desktop implementation |
 | Saved songs, playlists, history | Local desktop storage; basic management |
@@ -17,11 +17,11 @@ Android application source and its release workflow remain unchanged.
 | EQ presets, custom bands, sleep timer | Desktop controls |
 | Artwork | Current song artwork |
 | Podcast/audiobook discovery | Search, playback, followed recordings and resume position |
-| Daily Mixes, Last Groove, recommendations | Daily mixes, Jump back in; other recommendation shelves pending |
+| Daily Mixes, Last Groove, recommendations | Daily mixes, Jump back in, related songs and genre discovery; complete shelf/UI parity pending |
 | Full playlist editing and collection downloads | Rename, delete, reorder, collection download added |
 | Android backup import/export | Online metadata JSON import/export; local files excluded |
-| Video landscape, motion/UI parity | Not yet ported |
-| Volume normalisation, fade, gapless, output switching | Not yet ported |
+| Video landscape, motion/UI parity | Separate VLC video window for compatible streams; motion/UI parity pending |
+| Volume normalisation, fade, gapless, output switching | VLC normalisation option and end-of-track fade added; gapless, overlapping crossfade and in-app device switching pending |
 | Account sign-in, updates, system media keys | Windows release lookup added; installation, account and system media keys pending |
 | Android Auto/widgets | Android-specific; Windows equivalent not yet designed |
 
