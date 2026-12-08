@@ -142,6 +142,11 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private var currentDownloadView = false
     private var queueView = false
     private val localLibrary by lazy { Library(File(dataDir, "local-files.properties")) }
+    private val searchHistory by lazy { Library(File(dataDir, "searches.properties")) }
+    private val recentCollections by lazy { Library(File(dataDir, "collections.properties")) }
+    private val downloadJobs = java.util.concurrent.ConcurrentHashMap<String, DownloadTask>()
+    private val downloadExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "groovio-download").apply { isDaemon = true } }
+    private data class DownloadTask(val song: Song, val playAfter: Boolean, @Volatile var progress: Int = 0, @Volatile var state: String = "Queued", @Volatile var cancelled: Boolean = false, @Volatile var future: java.util.concurrent.Future<*>? = null)
     private var trayIcon: TrayIcon? = null
     private var closeToTray = true
     private var chosenOutput: String? = null
@@ -163,7 +168,10 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private val seek = JSlider(0, 1000, 0)
     private val volume = JSlider(0, 100, 80)
     private val clock = JLabel("0:00 / 0:00")
-    private val repeat = JCheckBox("Repeat")
+    private val repeat = JButton("Repeat off")
+    private var repeatMode = 0
+    private var shuffleOrder = emptyList<Int>()
+    private var shuffleQueue = emptyList<Song>()
     private val shuffle = JCheckBox("Shuffle")
     private var queue = listOf<Song>()
     private var index = -1
@@ -192,6 +200,8 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             minimumSize = Dimension(185, 0)
             add(brand); add(Box.createVerticalStrut(24))
             add(button("Search") { search.requestFocusInWindow() }); add(Box.createVerticalStrut(8))
+            add(button("Last Groove") { recentSearches() }); add(Box.createVerticalStrut(8))
+            add(button("Recent collections") { collectionHistory() }); add(Box.createVerticalStrut(8))
             add(button("Jump back in") { currentPlaylist = null; searchGeneration++; show(history.saved.asReversed().distinctBy { it.id }.take(50)); status.text = "Jump back in" }); add(Box.createVerticalStrut(8))
             add(button("Daily Mixes") { mixes() }); add(Box.createVerticalStrut(8))
             add(button("On Repeat") { onRepeat() }); add(Box.createVerticalStrut(8))
@@ -204,6 +214,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             add(button("Local files") { currentPlaylist = null; searchGeneration++; show(localLibrary.saved.filter { File(it.file).isFile }); status.text = "Imported local audio" }); add(Box.createVerticalStrut(8))
             add(button("Playlists") { choosePlaylist() }); add(Box.createVerticalStrut(8))
             add(button("Downloads") { currentPlaylist = null; searchGeneration++; show(downloadLibrary.saved.filter { File(it.file).isFile }); currentDownloadView = true; status.text = "Offline downloads" }); add(Box.createVerticalStrut(8))
+            add(button("Download activity") { downloadActivity() }); add(Box.createVerticalStrut(8))
             add(button("History") { currentPlaylist = null; searchGeneration++; show(history.saved.asReversed().distinctBy { it.id }); status.text = "Recently played" }); add(Box.createVerticalStrut(8))
             add(button("UK charts") { chart() }); add(Box.createVerticalStrut(8))
             add(button("Settings") { settings() }); add(Box.createVerticalStrut(8))
@@ -239,6 +250,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         menu("Save / unsave") { toggleSave(it) }
         menu("Add to playlist") { choosePlaylist(it) }
         menu("Download") { download(it) }
+        menu("Download & play") { download(it, true) }
         menu("Go to artist") { song ->
             if (song.artist.isNotBlank()) { search.text = song.artist.substringBefore(',').trim(); mode.selectedIndex = 4; runSearch() }
         }
@@ -272,7 +284,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                 add(button("Play selected") { playSelected() })
                 add(button("Save / remove selected") { results.selectedValue?.let(::toggleSave) })
                 add(button("Add to playlist") { results.selectedValue?.let { choosePlaylist(it) } })
-                add(button("Download") { results.selectedValue?.let(::download) })
+                add(button("Download") { results.selectedValue?.let { download(it) } })
                 add(button("Collection actions") { if (queueView) editQueue() else if (currentDownloadView) removeDownload() else collectionActions() })
                 add(button("Follow / unfollow") { results.selectedValue?.takeIf { it.spoken }?.let { runCatching { followed.toggle(it) }.onSuccess { status.text = "Updated followed recordings" }.onFailure { status.text = "Could not save recording" } } ?: run { status.text = "Select a podcast or audiobook first" } })
                 add(button("Add to queue") {
@@ -293,7 +305,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                 add(shuffle); add(repeat); add(JLabel("Volume")); add(volume)
             }, BorderLayout.SOUTH)
         }
-        for (check in listOf(shuffle, repeat)) { check.foreground = textColor; check.background = panel }
+        for (check in listOf(shuffle)) { check.foreground = textColor; check.background = panel }
         root.add(controls, BorderLayout.SOUTH)
         play.addActionListener {
             if (resolving) { stop() }
@@ -314,7 +326,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         player.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
             override fun finished(mediaPlayer: MediaPlayer) { SwingUtilities.invokeLater {
                 if (!closing && !resolving) {
-                    if (repeat.isSelected) current?.let { start(it, 0) } else move(1, true)
+                    if (repeatMode == 1) current?.let { start(it, 0) } else move(1, true)
                 }
             } }
             override fun error(mediaPlayer: MediaPlayer) { SwingUtilities.invokeLater {
@@ -342,9 +354,14 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         fadeSeconds = preferences.getInt("fadeSeconds", 0).coerceIn(0, 12)
         volume.value = preferences.getInt("volume", 80).coerceIn(0,100)
         shuffle.isSelected = preferences.getBoolean("shuffle", false)
-        repeat.isSelected = preferences.getBoolean("repeat", false)
+        repeatMode = preferences.getInt("repeatMode", if (preferences.getBoolean("repeat", false)) 1 else 0).coerceIn(0,2)
+        updateRepeat()
+        repeat.addActionListener { repeatMode = (repeatMode + 1) % 3; updateRepeat(); persistPlayback() }
+        shuffle.addActionListener { shuffleQueue = emptyList(); shuffleOrder = emptyList(); rebuildShuffle(); persistPlayback() }
         applyEq(List(5) { preferences.getInt("eq$it", 0).coerceIn(-10,10) })
         queue = queueStore.saved.toList()
+        shuffleOrder = preferences.get("shuffleOrder", "").split(",").mapNotNull { it.toIntOrNull() }
+        shuffleQueue = queue.toList()
         index = preferences.getInt("queueIndex", -1).takeIf { it in queue.indices } ?: -1
         if (index >= 0) {
             current = queue[index]
@@ -389,7 +406,8 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         }
     }
     private fun runSearch() {
-        val q = search.text.trim(); if (q.isEmpty()) return
+        val q = search.text.trim(); if (q.isEmpty()) { recentSearches(); return }
+        runCatching { searchHistory.replace((searchHistory.saved.filterNot { it.id.equals(q, true) } + Song(q, q)).takeLast(40)) }
         val request = ++searchGeneration
         currentPlaylist = null
         val available = (downloadLibrary.saved + localLibrary.saved).filter { it.file.isNotBlank() && File(it.file).isFile }.distinctBy { it.id }
@@ -425,14 +443,17 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     }
     private fun playSelected() {
         if (results.selectedIndex < 0) return
-        if (!queueView) queue = (0 until songs.size()).map { songs.getElementAt(it) }
+        if (!queueView) { queue = (0 until songs.size()).map { songs.getElementAt(it) }; shuffleQueue = emptyList(); shuffleOrder = emptyList() }
         index = results.selectedIndex
+        rebuildShuffle()
         if (index in queue.indices) start(queue[index])
     }
     private fun stop() { generation++; resolving = false; player.controls().stop(); play.text = "Play" }
     private fun move(delta: Int, auto: Boolean = false) {
         if (queue.isEmpty()) return
-        val next = if (shuffle.isSelected && queue.size > 1) (queue.indices.filter { it != index }).random() else index + delta
+        rebuildShuffle()
+        val order = if (shuffle.isSelected) shuffleOrder else queue.indices.toList()
+        val next = QueueTraversal.next(order, index, delta, repeatMode == 2) ?: -1
         if (next !in queue.indices) {
             if (auto) {
                 if (autoplay && !offline && current?.spoken != true && current?.id?.matches(Regex("[A-Za-z0-9_-]{11}")) == true) extendQueue(current!!)
@@ -517,30 +538,66 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             SwingUtilities.invokeLater { if (!closing && req == searchGeneration) response.onSuccess { show(it); status.text = "${it.size} matched chart songs" }.onFailure { status.text = "Chart failed: ${it.message}" } }
         }
     }
-    private fun download(song: Song) {
+    private fun download(song: Song, playAfter: Boolean = false) {
         if (!downloadsEnabled || offline || song.file.isNotBlank()) { status.text = "Download requires an online track and downloads enabled."; return }
-        if (downloadLibrary.saved.any { it.id == song.id && File(it.file).isFile }) { status.text = "Already downloaded."; return }
+        if (downloadLibrary.saved.any { it.id == song.id && File(it.file).isFile }) { status.text = "Already downloaded."; if (playAfter) start(song); return }
         if (JOptionPane.showConfirmDialog(this, "Save a local copy only if you have permission to download this recording.", "Download", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return
-        status.text = "Downloading ${song.title}…"
-        io.submit {
-            val response = runCatching {
-                val dir = File(dataDir, "audio").apply { mkdirs() }
-                val id = song.id.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) } ?: error("Invalid track ID")
-                val source = music.resolve(id, song.spoken)
-                val dest = File(dir, "$id.media")
-                val temp = File.createTempFile("$id-", ".part", dir)
-                try {
-                    runBlocking { AudioTransfer(http).save(source, temp, { closing || Thread.currentThread().isInterrupted }) { percent -> SwingUtilities.invokeLater { if (!closing) status.text = "Downloading: $percent%" } } }
-                    Files.move(temp.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                    song.copy(file = dest.absolutePath)
-                } finally { temp.delete() }
-            }
+        enqueueDownload(song, playAfter)
+    }
+    private fun enqueueDownload(song: Song, playAfter: Boolean = false) {
+        if (!song.id.matches(Regex("[A-Za-z0-9_-]{11}")) || song.file.isNotBlank()) return
+        if (downloadLibrary.saved.any { it.id == song.id && File(it.file).isFile }) return
+        val previous = downloadJobs[song.id]
+        if (previous != null && previous.state in listOf("Queued", "Downloading")) return
+        val job = DownloadTask(song, playAfter)
+        downloadJobs[song.id] = job
+        job.future = downloadExecutor.submit {
+            if (job.cancelled) return@submit
+            job.state = "Downloading"
+            val result = runCatching { transfer(song, { job.cancelled || closing || offline || !downloadsEnabled }) { job.progress = it } }
             SwingUtilities.invokeLater {
-                if (!closing) response.onSuccess {
-                    runCatching { downloadLibrary.add(it) }.onSuccess { status.text = "Downloaded: ${song.title}" }.onFailure { status.text = "Could not save download index: ${it.message}" }
-                }.onFailure { status.text = "Download failed: ${it.message}" }
+                if (job.cancelled || closing) { job.state = "Cancelled"; return@invokeLater }
+                result.onSuccess {
+                    runCatching { downloadLibrary.add(it) }.onSuccess {
+                        job.progress = 100; job.state = "Complete"; status.text = "Downloaded: ${song.title}"
+                        if (job.playAfter) { queue = listOf(song); index = 0; start(song) }
+                    }.onFailure { job.state = "Failed: ${it.message}" }
+                }.onFailure { job.state = "Failed: ${it.message}"; status.text = "Download failed: ${song.title}" }
             }
         }
+        status.text = "Queued: ${song.title}"
+    }
+    private fun downloadActivity() {
+        val dialog = JDialog(this, "Download activity", false)
+        val model = DefaultListModel<DownloadTask>()
+        val list = JList(model)
+        list.cellRenderer = ListCellRenderer { _, value, _, selected, _ ->
+            JLabel("${value.song.title}  ·  ${value.state}  ·  ${value.progress}%").apply {
+                isOpaque = true; background = if (selected) Color(100,54,59) else panel; foreground = textColor
+                border = EmptyBorder(10,12,10,12)
+            }
+        }
+        fun refresh() {
+            val selected = list.selectedValue?.song?.id
+            val jobs = downloadJobs.values.sortedBy { it.song.title }
+            model.clear(); jobs.forEach(model::addElement)
+            jobs.indexOfFirst { it.song.id == selected }.takeIf { it >= 0 }?.let { list.selectedIndex = it }
+        }
+        val poll = Timer(500) { refresh() }
+        dialog.add(JScrollPane(list))
+        dialog.add(JPanel(FlowLayout()).apply {
+            add(button("Cancel selected") {
+                list.selectedValue?.takeIf { it.state in listOf("Queued","Downloading") }?.let {
+                    it.cancelled = true; it.state = "Cancelled"; it.future?.cancel(true); refresh()
+                }
+            })
+            add(button("Retry selected") {
+                list.selectedValue?.takeIf { it.state == "Cancelled" || it.state.startsWith("Failed") }?.let { enqueueDownload(it.song, it.playAfter); refresh() }
+            })
+        }, BorderLayout.SOUTH)
+        dialog.addWindowListener(object : WindowAdapter() { override fun windowClosed(e: WindowEvent) { poll.stop() } })
+        dialog.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
+        dialog.setSize(650,420); dialog.setLocationRelativeTo(this); refresh(); poll.start(); dialog.isVisible = true
     }
     private fun lyrics() {
         val song = current ?: return
@@ -649,7 +706,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             if (queueStore.saved != queue) queueStore.replace(queue)
             preferences.putInt("queueIndex", index)
             preferences.putLong("position", if (pendingSeek >= 0) pendingSeek else player.status().time().coerceAtLeast(0))
-            preferences.putInt("volume", volume.value); preferences.putBoolean("shuffle", shuffle.isSelected); preferences.putBoolean("repeat", repeat.isSelected)
+            preferences.putInt("volume", volume.value); preferences.putBoolean("shuffle", shuffle.isSelected); preferences.putInt("repeatMode", repeatMode); preferences.put("shuffleOrder", shuffleOrder.joinToString(","))
         }
     }
     private fun collectionActions() {
@@ -696,32 +753,21 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                 if (items.isEmpty()) return
                 if (offline || !downloadsEnabled) { status.text = "Downloads disabled or offline"; return }
                 if (JOptionPane.showConfirmDialog(this, "Download ${items.size} tracks? Only download recordings you have permission to save.", "Collection download", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return
-                val existing = downloadLibrary.saved.filter { File(it.file).isFile }.map { it.id }.toSet()
-                io.submit {
-                    var success = 0; var failed = 0
-                    for (song in items.distinctBy { it.id }.filterNot { it.id in existing }) {
-                        if (closing || offline) break
-                        val result = runCatching { transfer(song) }
-                        if (result.isSuccess) {
-                            val downloaded = result.getOrThrow()
-                            try { SwingUtilities.invokeAndWait { if (!closing) downloadLibrary.add(downloaded) }; success++ } catch (_: Exception) { failed++ }
-                        } else failed++
-                    }
-                    SwingUtilities.invokeLater { if (!closing) status.text = "Collection: $success downloaded, $failed failed" }
-                }
+                items.distinctBy { it.id }.forEach { enqueueDownload(it) }
+                status.text = "Collection queued; see Download activity."
             }
         }
     }
-    private fun transfer(song: Song): Song {
+    private fun transfer(song: Song, stopped: () -> Boolean, progress: (Int) -> Unit): Song {
         val dir = File(dataDir, "audio").apply { mkdirs() }
         val id = song.id.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) } ?: error("Invalid track ID")
+        check(!stopped()) { "Cancelled" }
         val source = music.resolve(id, song.spoken)
         val dest = File(dir, "$id.media")
         val temp = File.createTempFile("$id-", ".part", dir)
         try {
-            runBlocking { AudioTransfer(http).save(source, temp, { closing || offline || Thread.currentThread().isInterrupted }) { percent ->
-                SwingUtilities.invokeLater { if (!closing) status.text = "Downloading ${song.title}: $percent%" }
-            } }
+            runBlocking { AudioTransfer(http).save(source, temp, { stopped() || Thread.currentThread().isInterrupted }) { percent -> progress(percent) } }
+            check(!stopped()) { "Cancelled" }
             Files.move(temp.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
             return song.copy(file = dest.absolutePath)
         } finally { temp.delete() }
@@ -822,6 +868,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                     val names = albums.mapIndexed { i, a -> "${i + 1}. ${a.title} — ${a.artist.orEmpty()}" }.toTypedArray()
                     val selected = JOptionPane.showInputDialog(this, "Choose a collection", "Discover", JOptionPane.PLAIN_MESSAGE, null, names, names[0]) as? String ?: return@onSuccess
                     val album = albums[names.indexOf(selected)]
+                    runCatching { recentCollections.replace((recentCollections.saved.filterNot { it.id == album.url } + Song(album.url, album.title, album.artist.orEmpty(), artwork = album.thumbnailUrl)).takeLast(50)) }
                     status.text = "Loading ${album.title}…"
                     io.submit {
                         val tracks = runCatching { music.albumTracks(album).map(Song::online) }
@@ -1006,7 +1053,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private fun shutdown() {
         if (closing) return
         persistPlayback(); closeVideo(false); closing = true; generation++; searchGeneration++
-        timer.stop(); lyricTimer?.stop(); lyricDialog?.dispose(); io.shutdownNow()
+        timer.stop(); lyricTimer?.stop(); lyricDialog?.dispose(); downloadJobs.values.forEach { it.cancelled = true; it.future?.cancel(true) }; downloadExecutor.shutdownNow(); io.shutdownNow()
         trayIcon?.let { SystemTray.getSystemTray().remove(it) }; trayIcon = null
         player.release(); factory.release(); dispose()
     }
@@ -1017,6 +1064,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         status.text = "Queue — ${queue.size} tracks"
     }
     private fun editQueue() {
+        if (shuffle.isSelected) { status.text = "Turn shuffle off to edit the fixed queue order."; return }
         val selected = results.selectedIndex
         if (selected !in queue.indices) return
         val options = arrayOf("Remove", "Move up", "Move down", "Play next")
@@ -1039,6 +1087,34 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             }
         }
         queue = items; showQueue(); persistPlayback()
+    }
+    private fun recentSearches() {
+        if (searchHistory.saved.isEmpty()) { status.text = "No recent searches"; return }
+        val choices = searchHistory.saved.asReversed().map { it.title }.toTypedArray()
+        val selected = JOptionPane.showInputDialog(this, "Recent searches", "Last Groove", JOptionPane.PLAIN_MESSAGE, null, choices, choices[0]) as? String ?: return
+        search.text = selected; runSearch()
+    }
+    private fun collectionHistory() {
+        val entries = recentCollections.saved.asReversed()
+        if (entries.isEmpty()) { status.text = "No recent collections"; return }
+        if (offline) { status.text = "Open saved playlists or downloaded files offline"; return }
+        val choices = entries.mapIndexed { i, song -> "${i+1}. ${song.title}" }.toTypedArray()
+        val selected = JOptionPane.showInputDialog(this, "Recently opened collections", "Last Groove", JOptionPane.PLAIN_MESSAGE, null, choices, choices[0]) as? String ?: return
+        val chosen = entries[choices.indexOf(selected)]
+        val req = ++searchGeneration; currentPlaylist = null
+        io.submit {
+            val found = runCatching { music.albumTracks(OnlineAlbum(chosen.id, chosen.title, chosen.artist, chosen.artwork)).map(Song::online) }
+            SwingUtilities.invokeLater { if (!closing && req == searchGeneration) found.onSuccess { show(it); status.text = chosen.title }.onFailure { status.text = "Collection unavailable: ${it.message}" } }
+        }
+    }
+    private fun updateRepeat() {
+        repeat.text = when (repeatMode) { 1 -> "Repeat one"; 2 -> "Repeat all"; else -> "Repeat off" }
+    }
+    private fun rebuildShuffle() {
+        if (!shuffle.isSelected) return
+        if (shuffleQueue == queue && shuffleOrder.size == queue.size && shuffleOrder.toSet() == queue.indices.toSet()) return
+        shuffleOrder = QueueTraversal.shuffle(queue.size, index)
+        shuffleQueue = queue.toList()
     }
     private fun time(ms: Long): String { val seconds = ms.coerceAtLeast(0) / 1000; return "%d:%02d".format(seconds / 60, seconds % 60) }
     private fun updateProgress() {
@@ -1063,8 +1139,9 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             val outGain = if (fadeSeconds > 0 && length > 0 && remaining in 0..(fadeSeconds * 1000L)) remaining.toDouble() / (fadeSeconds * 1000L) else 1.0
             val inGain = if (fadeIn && fadeSeconds > 0 && elapsed >= 0) (elapsed.toDouble() / (fadeSeconds * 1000L)).coerceIn(0.0, 1.0) else 1.0
             val gain = minOf(outGain, inGain)
-            if (prepareNext && !offline && length > 0 && remaining in 0..30000L && !shuffle.isSelected && !repeat.isSelected) {
-                val next = queue.getOrNull(index + 1)
+            if (prepareNext && !offline && length > 0 && remaining in 0..30000L && repeatMode != 1) {
+                rebuildShuffle()
+                val next = QueueTraversal.next(if (shuffle.isSelected) shuffleOrder else queue.indices.toList(), index, 1, repeatMode == 2)?.let { queue.getOrNull(it) }
                 if (next != null && next.file.isBlank() && next.id != prefetchId) {
                     prefetchId = next.id
                     io.submit { runCatching { music.resolve(next.id, next.spoken) } }
