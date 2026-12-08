@@ -24,7 +24,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TARGET_BRANCH: experimental
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: experimental
           fetch-depth: 0
@@ -52,16 +52,16 @@ jobs:
         run: |
           sed -i "s/NewPipeExtractor:${{ steps.check.outputs.current }}/NewPipeExtractor:${{ steps.check.outputs.update }}/" app/build.gradle.kts
           git diff --stat
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         if: steps.check.outputs.update != ''
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         if: steps.check.outputs.update != ''
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
         if: steps.check.outputs.update != ''
       - name: Test the candidate
         id: test

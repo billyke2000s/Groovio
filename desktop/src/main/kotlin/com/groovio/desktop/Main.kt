@@ -140,6 +140,8 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private var fadeIn = false
     private var playbackStarted = false
     private var currentDownloadView = false
+    private var queueView = false
+    private val localLibrary by lazy { Library(File(dataDir, "local-files.properties")) }
     private var trayIcon: TrayIcon? = null
     private var closeToTray = true
     private var chosenOutput: String? = null
@@ -199,6 +201,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             add(button("Followed shows") { currentPlaylist = null; searchGeneration++; show(followed.saved); status.text = "Followed podcasts and audiobooks" }); add(Box.createVerticalStrut(8))
             add(button("Your Library") { showLibrary() }); add(Box.createVerticalStrut(8))
             add(button("Open audio files") { openFiles() }); add(Box.createVerticalStrut(8))
+            add(button("Local files") { currentPlaylist = null; searchGeneration++; show(localLibrary.saved.filter { File(it.file).isFile }); status.text = "Imported local audio" }); add(Box.createVerticalStrut(8))
             add(button("Playlists") { choosePlaylist() }); add(Box.createVerticalStrut(8))
             add(button("Downloads") { currentPlaylist = null; searchGeneration++; show(downloadLibrary.saved.filter { File(it.file).isFile }); currentDownloadView = true; status.text = "Offline downloads" }); add(Box.createVerticalStrut(8))
             add(button("History") { currentPlaylist = null; searchGeneration++; show(history.saved.asReversed().distinctBy { it.id }); status.text = "Recently played" }); add(Box.createVerticalStrut(8))
@@ -220,6 +223,40 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         search.addActionListener { runSearch() }
         center.add(searchRow, BorderLayout.NORTH)
         results.selectionMode = ListSelectionModel.SINGLE_SELECTION
+        val songMenu = JPopupMenu()
+        fun menu(label: String, action: (Song) -> Unit) {
+            songMenu.add(JMenuItem(label).apply { addActionListener { results.selectedValue?.let(action) } })
+        }
+        menu("Play") { playSelected() }
+        menu("Play next") { song ->
+            val next = queue.toMutableList()
+            next.add((index + 1).coerceIn(0, next.size), song)
+            queue = next
+            if (queueView) showQueue()
+            status.text = "Playing next: ${song.title}"
+        }
+        menu("Add to queue") { song -> queue = queue + song; if (queueView) showQueue(); status.text = "Added to queue" }
+        menu("Save / unsave") { toggleSave(it) }
+        menu("Add to playlist") { choosePlaylist(it) }
+        menu("Download") { download(it) }
+        menu("Go to artist") { song ->
+            if (song.artist.isNotBlank()) { search.text = song.artist.substringBefore(',').trim(); mode.selectedIndex = 4; runSearch() }
+        }
+        menu("Copy song link") { song ->
+            if (song.id.matches(Regex("[A-Za-z0-9_-]{11}"))) {
+                runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection("https://www.youtube.com/watch?v=${song.id}"), null) }
+                    .onSuccess { status.text = "Song link copied" }.onFailure { status.text = "Clipboard unavailable" }
+            } else status.text = "Local files have no public link."
+        }
+        results.componentPopupMenu = songMenu
+        results.addMouseListener(object : MouseAdapter() {
+            override fun mousePressed(e: MouseEvent) { if (e.isPopupTrigger) selectRow(e) }
+            override fun mouseReleased(e: MouseEvent) { if (e.isPopupTrigger) selectRow(e) }
+            private fun selectRow(e: MouseEvent) {
+                val row = results.locationToIndex(e.point)
+                if (row >= 0 && results.getCellBounds(row, row)?.contains(e.point) == true) results.selectedIndex = row
+            }
+        })
         results.fixedCellHeight = 48
         results.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) { if (e.clickCount == 2 && results.selectedIndex >= 0) playSelected() }
@@ -236,7 +273,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                 add(button("Save / remove selected") { results.selectedValue?.let(::toggleSave) })
                 add(button("Add to playlist") { results.selectedValue?.let { choosePlaylist(it) } })
                 add(button("Download") { results.selectedValue?.let(::download) })
-                add(button("Collection actions") { if (currentDownloadView) removeDownload() else collectionActions() })
+                add(button("Collection actions") { if (queueView) editQueue() else if (currentDownloadView) removeDownload() else collectionActions() })
                 add(button("Follow / unfollow") { results.selectedValue?.takeIf { it.spoken }?.let { runCatching { followed.toggle(it) }.onSuccess { status.text = "Updated followed recordings" }.onFailure { status.text = "Could not save recording" } } ?: run { status.text = "Select a podcast or audiobook first" } })
                 add(button("Add to queue") {
                     results.selectedValue?.let { queue = queue + it; status.text = "Queued: " + it.title }
@@ -251,7 +288,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             add(JPanel(BorderLayout(8, 0)).apply { add(seek, BorderLayout.CENTER); add(clock, BorderLayout.EAST) }, BorderLayout.CENTER)
             add(JPanel(FlowLayout(FlowLayout.CENTER, 12, 4)).apply {
                 add(button("Previous") { move(-1) }); add(play); add(button("Next") { move(1) })
-                add(button("Stop") { stop() }); add(button("Video") { openVideo() }); add(button("Lyrics") { lyrics() }); add(button("Queue") { currentPlaylist = null; searchGeneration++; show(queue) })
+                add(button("Stop") { stop() }); add(button("Video") { openVideo() }); add(button("Lyrics") { lyrics() }); add(button("Queue") { showQueue() })
                 add(button("Save") { current?.let(::toggleSave) }); add(button("Output") { selectOutput() })
                 add(shuffle); add(repeat); add(JLabel("Volume")); add(volume)
             }, BorderLayout.SOUTH)
@@ -330,7 +367,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         isFocusPainted = false; addActionListener { action() }
     }
     private fun show(items: List<Song>) {
-        currentDownloadView = false
+        currentDownloadView = false; queueView = false
         songs.clear(); items.forEach(songs::addElement)
         if (songs.size() > 0) results.selectedIndex = 0
     }
@@ -348,14 +385,16 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             searchGeneration++
             val items = chooser.selectedFiles.filter { it.isFile }.map(Song::local)
-            if (items.isNotEmpty()) { show(items); playSelected() }
+            if (items.isNotEmpty()) { currentPlaylist = null; runCatching { localLibrary.replace((localLibrary.saved + items).distinctBy { it.id }) }; show(items); playSelected() }
         }
     }
     private fun runSearch() {
         val q = search.text.trim(); if (q.isEmpty()) return
         val request = ++searchGeneration
         currentPlaylist = null
-        if (offline) { status.text = "Offline mode: search is disabled"; return }
+        val available = (downloadLibrary.saved + localLibrary.saved).filter { it.file.isNotBlank() && File(it.file).isFile }.distinctBy { it.id }
+        val matches = available.filter { it.title.contains(q, true) || it.artist.contains(q, true) }
+        if (offline) { show(matches); status.text = "${matches.size} offline results"; return }
         val category = mode.selectedIndex
         if (category in 1..2 && YouTubeLinks.videoId(q) == null && YouTubeLinks.playlistId(q) == null && SpotifyLinks.findLink(q) == null && SpotifyLinks.parse(q) == null) {
             browseCollections(q, category == 2, request); return
@@ -378,15 +417,17 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             }
             SwingUtilities.invokeLater {
                 if (!closing && request == searchGeneration) answer.onSuccess {
-                    show(it); status.text = if (it.isEmpty()) "No songs found." else "${it.size} results"
+                    val combined = (matches + it).distinctBy { song -> song.id }
+                    show(combined); status.text = if (combined.isEmpty()) "No songs found." else "${combined.size} results"
                 }.onFailure { status.text = "Search failed: " + (it.message ?: it.javaClass.simpleName) }
             }
         }
     }
     private fun playSelected() {
         if (results.selectedIndex < 0) return
-        queue = (0 until songs.size()).map { songs.getElementAt(it) }; index = results.selectedIndex
-        start(queue[index])
+        if (!queueView) queue = (0 until songs.size()).map { songs.getElementAt(it) }
+        index = results.selectedIndex
+        if (index in queue.indices) start(queue[index])
     }
     private fun stop() { generation++; resolving = false; player.controls().stop(); play.text = "Play" }
     private fun move(delta: Int, auto: Boolean = false) {
@@ -968,6 +1009,36 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         timer.stop(); lyricTimer?.stop(); lyricDialog?.dispose(); io.shutdownNow()
         trayIcon?.let { SystemTray.getSystemTray().remove(it) }; trayIcon = null
         player.release(); factory.release(); dispose()
+    }
+    private fun showQueue() {
+        currentPlaylist = null; searchGeneration++
+        show(queue); queueView = true
+        if (index in queue.indices) results.selectedIndex = index
+        status.text = "Queue — ${queue.size} tracks"
+    }
+    private fun editQueue() {
+        val selected = results.selectedIndex
+        if (selected !in queue.indices) return
+        val options = arrayOf("Remove", "Move up", "Move down", "Play next")
+        val action = JOptionPane.showInputDialog(this, "Edit queued track", "Queue", JOptionPane.PLAIN_MESSAGE, null, options, options[0]) as? String ?: return
+        if (selected == index && action == "Remove") { status.text = "Cannot remove the currently playing track."; return }
+        val items = queue.toMutableList()
+        when (action) {
+            "Remove" -> { items.removeAt(selected); if (selected < index) index-- }
+            "Move up", "Move down" -> {
+                val target = selected + if (action == "Move up") -1 else 1
+                if (target !in items.indices) return
+                java.util.Collections.swap(items, selected, target)
+                index = when (index) { selected -> target; target -> selected; else -> index }
+            }
+            "Play next" -> {
+                if (selected == index) return
+                val song = items.removeAt(selected)
+                if (selected < index) index--
+                items.add((index + 1).coerceIn(0, items.size), song)
+            }
+        }
+        queue = items; showQueue(); persistPlayback()
     }
     private fun time(ms: Long): String { val seconds = ms.coerceAtLeast(0) / 1000; return "%d:%02d".format(seconds / 60, seconds % 60) }
     private fun updateProgress() {

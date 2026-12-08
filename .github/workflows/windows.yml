@@ -20,13 +20,13 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
           architecture: x64
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
       - name: Test and assemble desktop
         shell: pwsh
         run: |
@@ -73,7 +73,7 @@ jobs:
           $setup = Get-ChildItem out -Filter '*.exe' | Select-Object -First 1
           if (!$setup) { throw 'Windows installer missing' }
           Rename-Item $setup.FullName 'Groovio-Windows-x64-Setup.exe'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Groovio-Windows-x64
           path: out/*
@@ -85,7 +85,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: Groovio-Windows-x64
           path: out
