@@ -30,6 +30,8 @@ jobs:
       - name: Test and assemble desktop
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force desktop/src/main/resources | Out-Null
+          Set-Content desktop/src/main/resources/windows-build.txt "$env:GITHUB_RUN_ID`:$env:GITHUB_RUN_ATTEMPT"
           .\gradlew.bat -p desktop --no-daemon test installDist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Download and verify VLC runtime

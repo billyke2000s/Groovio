@@ -306,6 +306,11 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             results.selectedIndex = index
             loadArt(current!!)
         }
+        val shortcutKeys = mapOf("ctrl SPACE" to { play.doClick() }, "ctrl RIGHT" to { move(1) }, "ctrl LEFT" to { move(-1) }, "ctrl F" to { search.requestFocusInWindow(); Unit }, "ctrl L" to { lyrics() })
+        shortcutKeys.forEach { (key, action) ->
+            rootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(key), key)
+            rootPane.actionMap.put(key, object : AbstractAction() { override fun actionPerformed(e: ActionEvent) { action() } })
+        }
         timer.start()
     }
 
@@ -493,9 +498,19 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         val lines = JList(model)
         model.addElement("Loading lyrics…")
         dialog.add(JScrollPane(lines)); dialog.setSize(520, 600); dialog.setLocationRelativeTo(this); dialog.isVisible = true
-        if (offline) { model.clear(); model.addElement("Online lyrics lookup disabled in offline mode."); return }
+        val offlineLookup = offline
         io.submit {
-            val result = runCatching { runBlocking { lyricsRepository.load(LyricsTrack(song.id, song.title, song.artist, song.duration)) } }
+            val result = runCatching {
+                val track = LyricsTrack(song.id, song.title, song.artist, song.duration)
+                if (!offlineLookup) runBlocking { lyricsRepository.load(track) }
+                else {
+                    val identity = listOf(track.mediaId, track.title, track.artist, track.durationMs ?: 0L).joinToString("|")
+                    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString("") { "%02x".format(it) }
+                    val cache = File(dataDir, "lyrics/$digest.json")
+                    val doc = if (cache.isFile) lyricsRepository.decode(cache.readText(), track) else null
+                    if (doc == null) LyricsLookup.Missing else LyricsLookup.Found(doc)
+                }
+            }
             SwingUtilities.invokeLater {
                 if (!closing && dialog.isDisplayable && current == song) {
                     model.clear()
@@ -714,23 +729,30 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         if (offline) { status.text = "Offline mode"; return }
         status.text = "Checking Windows releases…"
         io.submit {
-            val latest = runCatching {
-                val url = "https://api.github.com/repos/billyke2000s/Groovio/releases?per_page=30"
-                http.newCall(okhttp3.Request.Builder().url(url).header("Accept", "application/vnd.github+json").build()).execute().use { r ->
-                    check(r.isSuccessful) { "HTTP ${r.code}" }
-                    val releases = org.json.JSONArray(r.body?.string() ?: "[]")
-                    (0 until releases.length()).map { releases.getJSONObject(it) }.firstOrNull { release ->
-                        release.optString("tag_name").startsWith("windows-preview-") && !release.optBoolean("draft") &&
-                        (0 until release.getJSONArray("assets").length()).any { release.getJSONArray("assets").getJSONObject(it).optString("name") == "Groovio-Windows-x64-Setup.exe" }
-                    }?.optString("html_url")
-                }
-            }
+            val latest = runCatching { WindowsUpdates(http).latest() }
             SwingUtilities.invokeLater {
-                if (!closing) latest.onSuccess { url ->
-                    status.text = if (url == null) "No published Windows installer yet." else "Windows release available."
-                    if (url != null && url.startsWith("https://github.com/billyke2000s/Groovio/releases/tag/windows-preview-") &&
-                        JOptionPane.showConfirmDialog(this, "Open the latest Windows release?", "Updates", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION)
-                        runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)) }
+                if (!closing) latest.onSuccess { update ->
+                    if (update == null) { status.text = "No newer Windows release available."; return@onSuccess }
+                    status.text = "Windows update available."
+                    if (JOptionPane.showConfirmDialog(this, "Download and verify the new Windows installer? You will confirm installation separately.", "Groovio update", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
+                        io.submit {
+                            val downloaded = runCatching { WindowsUpdates(http).download(update, File(dataDir, "updates")) { percent ->
+                                SwingUtilities.invokeLater { if (!closing) status.text = "Update download: $percent%" }
+                            } }
+                            SwingUtilities.invokeLater {
+                                if (!closing) downloaded.onSuccess { installer ->
+                                    status.text = "Installer verified."
+                                    if (JOptionPane.showConfirmDialog(this, "Launch the verified installer and close Groovio? Library data is preserved.", "Install update", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
+                                        runCatching {
+                                            persistPlayback()
+                                            ProcessBuilder(installer.absolutePath).start()
+                                            dispatchEvent(WindowEvent(this, WindowEvent.WINDOW_CLOSING))
+                                        }.onFailure { status.text = "Could not launch update: ${it.message}" }
+                                    }
+                                }.onFailure { status.text = "Update rejected: ${it.message}" }
+                            }
+                        }
+                    }
                 }.onFailure { status.text = "Update check failed: ${it.message}" }
             }
         }
