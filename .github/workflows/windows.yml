@@ -1,12 +1,5 @@
-name: Windows desktop preview
+name: Legacy Windows desktop (manual only)
 on:
-  push:
-    branches: [main, experimental, 'feature/windows-desktop']
-    paths:
-      - 'desktop/**'
-      - 'app/src/main/java/com/groovio/app/**'
-      - '.github/workflows/windows.yml'
-      - 'gradle/wrapper/**'
   workflow_dispatch:
     inputs:
       publish:
