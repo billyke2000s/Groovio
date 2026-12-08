@@ -1,8 +1,12 @@
 package android.net
-/** Original library's media identifiers only; Windows file access is a separate adapter. */
-data class Uri private constructor(private val raw: String) {
-    override fun toString() = raw
+
+import java.io.File
+data class Uri private constructor(private val raw:String) {
+    val host:String? get()=runCatching { java.net.URI(raw).host }.getOrNull()
+    val scheme:String? get()=runCatching { java.net.URI(raw).scheme }.getOrNull()
+    override fun toString()=raw
     companion object {
-        fun parse(value: String) = Uri(value)
+        fun parse(value:String)=Uri(value)
+        fun fromFile(file:File)=Uri(file.toURI().toASCIIString())
     }
 }

@@ -13,11 +13,16 @@ import org.json.JSONObject
  * This is not an Android runtime; unsupported services are reported, not fabricated.
  */
 open class Context(
-    val privateRoot: File = File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "Groovio/native")
+    val privateRoot: File = File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "Groovio/native"),
+    val musicRoot: File = File(System.getProperty("user.home"), "Music/Groovio")
 ) : AutoCloseable {
     val filesDir = File(privateRoot, "files").apply { mkdirs() }
     val cacheDir = File(privateRoot, "cache").apply { mkdirs() }
     open val applicationContext: Context get() = this
+    open val contentResolver: ContentResolver by lazy { ContentResolver(this) }
+    val packageManager = android.content.pm.PackageManager()
+    val packageName = "com.groovio.app"
+    fun startActivity(intent: Intent) { intent.open(this) }
     private val network = lazy { ConnectivityManager() }
     fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
         require(mode == MODE_PRIVATE)
@@ -31,6 +36,7 @@ open class Context(
     }
     fun <T> getSystemService(type: Class<T>): T {
         if (type == ConnectivityManager::class.java) return type.cast(network.value)
+        if (type == android.media.MediaRouter2::class.java) return type.cast(android.media.MediaRouter2.getInstance(this))
         throw UnsupportedOperationException("Windows platform service unavailable: ${type.name}")
     }
     override fun close() { androidx.work.WorkManager.closeFor(this); if (network.isInitialized()) network.value.close() }
