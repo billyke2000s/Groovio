@@ -950,14 +950,15 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
         }
         if (cachedMixDay == day && cachedMixes.isNotEmpty()) { display(cachedMixes); return }
         if (offline) { status.text = "Offline mode: new mixes unavailable"; return }
-        val seeds = (history.saved.asReversed().take(15) + library.saved).filter { !it.spoken && it.id.matches(Regex("[A-Za-z0-9_-]{11}")) }.distinctBy { it.artist.ifBlank { it.id }.lowercase() }.take(6)
+        fun model(song: Song) = com.groovio.app.data.TrackEntity("yt:${song.id}",song.title,song.artist,song.artwork)
+        fun valid(song: Song) = !song.spoken && song.id.matches(Regex("[A-Za-z0-9_-]{11}"))
+        val seeds = com.groovio.app.ui.home.MixSelection.seeds(library.saved.filter(::valid).map(::model),history.saved.asReversed().filter(::valid).map(::model))
         status.text = "Making your mixes…"
         io.submit {
-            val used = mutableSetOf<String>()
-            val mixes = seeds.mapIndexedNotNull { i, seed ->
-                val tracks = runCatching { music.related(seed.id).map(Song::online).filter { used.add(it.id) }.take(25) }.getOrDefault(emptyList())
-                if (tracks.isEmpty()) null else ("Daily Mix ${i + 1} — ${seed.artist.ifBlank { seed.title }}") to tracks
-            }
+            val mixes = com.groovio.app.ui.home.MixSelection.diversify(seeds.mapIndexed { i,seed ->
+                val tracks=runCatching { music.related(seed.mediaId.removePrefix("yt:")) }.getOrDefault(emptyList())
+                com.groovio.app.ui.home.PersonalMix("daily-${i+1}","Daily Mix ${i+1} — ${seed.artist?.ifBlank { seed.title } ?: seed.title}",seed.title,tracks)
+            }).map { it.title to it.tracks.map(Song::online) }
             SwingUtilities.invokeLater { if (!closing && req == searchGeneration) { cachedMixDay = day; cachedMixes = mixes; display(mixes) } }
         }
     }
