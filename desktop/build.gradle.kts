@@ -21,6 +21,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("uk.co.caprica:vlcj:4.8.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
+    implementation("org.json:json:20240303")
     testImplementation(kotlin("test-junit"))
 }
 application { mainClass.set("com.groovio.desktop.MainKt") }

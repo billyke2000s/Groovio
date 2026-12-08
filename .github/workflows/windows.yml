@@ -38,7 +38,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $base = 'https://downloads.videolan.org/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.zip'
           Invoke-WebRequest $base -OutFile vlc.zip
-          $expected = ((Invoke-WebRequest "$base.sha256").Content -split '\s+')[0]
+          Invoke-WebRequest "$base.sha256" -OutFile vlc.sha256
+          $expected = [regex]::Match((Get-Content vlc.sha256 -Raw), '(?i)\b[0-9a-f]{64}\b').Value
+          Write-Host "Expected SHA256: $expected"
+          Write-Host "Downloaded SHA256: $((Get-FileHash vlc.zip -Algorithm SHA256).Hash)"
           if ($expected -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash vlc.zip -Algorithm SHA256).Hash -ne $expected) { throw 'VLC checksum mismatch' }
           Expand-Archive vlc.zip -DestinationPath vlc-extracted
           $vlc = Get-ChildItem vlc-extracted -Filter libvlc.dll -Recurse | Select-Object -First 1
