@@ -33,7 +33,7 @@ open class Context(
         if (type == ConnectivityManager::class.java) return type.cast(network.value)
         throw UnsupportedOperationException("Windows platform service unavailable: ${type.name}")
     }
-    override fun close() { if (network.isInitialized()) network.value.close() }
+    override fun close() { androidx.work.WorkManager.closeFor(this); if (network.isInitialized()) network.value.close() }
     companion object {
         const val MODE_PRIVATE = 0
         private val stores = ConcurrentHashMap<String, SharedPreferences>()

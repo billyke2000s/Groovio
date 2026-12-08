@@ -48,7 +48,8 @@ jobs:
         run: |
           .\gradlew.bat -p windows-full-copy/native compileKotlin --stacktrace *> full-native-compiler.log
           $result = $LASTEXITCODE
-          Get-Content full-native-compiler.log -Tail 100
+          Select-String -Path full-native-compiler.log -Pattern '^e:','^w:','What went wrong','Could not' | Select-Object -First 150 | ForEach-Object { $_.Line }
+          Get-Content full-native-compiler.log -Tail 25
           if ($result -ne 0) { exit $result }
           git diff --exit-code -- app
           if ($LASTEXITCODE -ne 0) { throw 'Android project changed' }

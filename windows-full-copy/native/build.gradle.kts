@@ -36,7 +36,8 @@ val prepareOriginal by tasks.registering(Sync::class) {
         db.writeText(original.replace(old,
             "Room.databaseBuilder<LibraryDatabase>(name = context.getDatabasePath(\"groovio.db\").absolutePath)\n" +
             "                .setDriver(androidx.sqlite.driver.bundled.BundledSQLiteDriver())\n" +
-            "                .setQueryCoroutineContext(kotlinx.coroutines.Dispatchers.IO).build()"))
+            "                .setQueryCoroutineContext(kotlinx.coroutines.Dispatchers.IO).build()")
+            .replace("AS last", "AS last_played").replace("h.last", "h.last_played"))
         val sourceFiles = fileTree(originalApp.resolve("java")).matching { include("**/*.kt", "**/*.java") }.files
         if (!backendVerification) {
             val copied = fileTree(staged).matching { include("**/*.kt", "**/*.java") }.files
