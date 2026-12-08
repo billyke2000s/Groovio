@@ -46,3 +46,7 @@ Windows startup test now exercises real Compose panels rather than skipping them
 Normal Windows launch now attaches one Compose host, using the original Android Home, Search, Library, collection, player, mini-player, navigation and queue composables. The old Swing controls are not visible in normal mode; explicit --safe-mode is retained for diagnostics. The APK emulator wrapper is optional/manual only. Platform dialogs, settings, spoken and landscape integration still need further adaptation; this is not full Android parity. Windows icon and application-only updater are retained.
 
 The original settings layout and equaliser panel now render on both platforms from SharedSettingsScreen; Android retains its Android storage and account actions, Windows supplies desktop preferences, file dialogs and audio actions. Windows account sign-in is explicitly unavailable rather than a fake control.
+
+## No-reboot distribution
+
+MSI/Setup.exe generation has been removed, not merely bypassed by the updater. Only the self-contained portable ZIP is uploaded and published. Main builds publish a separate Windows prerelease after tests pass so the existing verified ZIP updater has an actual update source. Existing MSI installations are not modified or uninstalled automatically; a previous MSI operation may still have pending reboot state. Launch the extracted portable app instead.

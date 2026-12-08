@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish a separate Windows preview release after tests pass'
+        description: 'Publish this manually triggered build after tests pass'
         type: boolean
         default: false
 permissions:
@@ -90,18 +90,16 @@ jobs:
           }
           New-Item -ItemType Directory -Force out | Out-Null
           Compress-Archive -Path package/Groovio -DestinationPath out/Groovio-Windows-x64-portable.zip
-          jpackage --type exe --name Groovio --app-image package/Groovio --dest out --app-version $version --vendor Groovio --win-menu --win-shortcut --win-dir-chooser --win-upgrade-uuid 19c87065-9fd5-49da-8945-74dca20aa60b
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $setup = Get-ChildItem out -Filter '*.exe' | Select-Object -First 1
-          if (!$setup) { throw 'Windows installer missing' }
-          Rename-Item $setup.FullName 'Groovio-Windows-x64-Setup.exe'
+          # The portable application image is the only distribution.
+          # Never invoke Windows Installer or replace files used by a running process.
+          if (Get-ChildItem out -Filter '*.exe') { throw 'Unexpected installer in output' }
       - uses: actions/upload-artifact@v6
         with:
           name: Groovio-Windows-x64
-          path: out/*
+          path: out/Groovio-Windows-x64-portable.zip
           if-no-files-found: error
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -116,4 +114,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="windows-preview-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Groovio Windows preview" --notes "Initial Windows desktop preview for x64. Includes Java and VLC; Android feature parity and online playback are not yet verified."
+          gh release create "$tag" out/Groovio-Windows-x64-portable.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Groovio Windows preview" --notes "Native Windows portable application with bundled Java and VLC. Extract and run Groovio.exe. No MSI, elevation or Windows restart. In-app updates restart Groovio only. Android feature parity and online playback are not yet verified."
