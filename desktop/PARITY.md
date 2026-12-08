@@ -38,3 +38,5 @@ Both targets compile the original theme, motion, mini player, artwork carousel, 
 The original Android HomeScreen, album cards, collection and library models, backup parser and mix selection are also compiled by Windows. The Windows data/service adapter supplies them rather than copying their UI. Remaining work: search, settings and library screens, storage service unification and shared landscape video view.
 
 Search now also uses the original shared search controller and original Compose search screen with platform-specific offline library inputs. The legacy toolbar remains available during migration.
+
+Windows startup test now exercises real Compose panels rather than skipping them. Startup logging, compatibility mode, and verified side-by-side no-reboot updates have been added; verify packaging and update recovery before publishing.

@@ -77,14 +77,18 @@ jobs:
           $icon = (Resolve-Path 'desktop/build/groovio.ico').Path
           Remove-Item Env:GROOVIO_VLC_DIR
           $version = "0.1.$env:GITHUB_RUN_NUMBER"
-          jpackage --type app-image --name Groovio --icon $icon --input $inputDir --main-jar groovio-desktop.jar --main-class com.groovio.desktop.MainKt --dest package --app-version $version --vendor Groovio --add-modules java.se,jdk.unsupported,jdk.crypto.ec,jdk.localedata
+          jpackage --type app-image --name Groovio --icon $icon --input $inputDir --main-jar groovio-desktop.jar --main-class com.groovio.desktop.MainKt --dest package --app-version $version --vendor Groovio --add-modules java.se,jdk.unsupported,jdk.unsupported.desktop,jdk.crypto.ec,jdk.localedata,jdk.jfr,jdk.management,jdk.zipfs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $smoke = Start-Process -FilePath (Resolve-Path 'package/Groovio/Groovio.exe').Path -ArgumentList '--smoke-test' -PassThru
           if (!$smoke.WaitForExit(30000)) { $smoke.Kill(); throw 'Packaged player smoke test timed out' }
           if ($smoke.ExitCode -ne 0) { throw "Packaged smoke test failed: $($smoke.ExitCode)" }
           $ui = Start-Process -FilePath (Resolve-Path 'package/Groovio/Groovio.exe').Path -ArgumentList '--ui-smoke-test' -PassThru
-          if (!$ui.WaitForExit(30000)) { $ui.Kill(); throw 'Packaged desktop startup test timed out' }
-          if ($ui.ExitCode -ne 0) { throw "Packaged desktop startup test failed: $($ui.ExitCode)" }
+          if (!$ui.WaitForExit(45000)) { $ui.Kill(); throw 'Packaged desktop startup test timed out' }
+          if ($ui.ExitCode -ne 0) {
+            $log = Join-Path $env:LOCALAPPDATA 'Groovio/logs/startup.log'
+            if (Test-Path $log) { Get-Content $log -Tail 80 }
+            throw "Packaged desktop startup test failed: $($ui.ExitCode)"
+          }
           New-Item -ItemType Directory -Force out | Out-Null
           Compress-Archive -Path package/Groovio -DestinationPath out/Groovio-Windows-x64-portable.zip
           jpackage --type exe --name Groovio --app-image package/Groovio --dest out --app-version $version --vendor Groovio --win-menu --win-shortcut --win-dir-chooser --win-upgrade-uuid 19c87065-9fd5-49da-8945-74dca20aa60b

@@ -8,3 +8,9 @@ From the repo root on Windows, with JDK 17 and 64-bit VLC installed:
     gradlew.bat -p desktop run
 
 The Windows Actions workflow packages a self-contained installer and portable ZIP after automated tests. It may be manually dispatched to publish a separate Windows prerelease. It does not replace the Android release. Online playback and full feature parity remain unverified.
+
+## Windows startup and updates
+
+The packaged startup smoke test opens the real Compose Home, mini-player and search panels with an isolated temporary library. Windows starts with the software renderer for compatibility. If the previous startup did not finish, the next launch opens the compatibility shell; `--safe-mode` also selects that shell explicitly. Startup log: `%LOCALAPPDATA%\\Groovio\\logs\\startup.log`.
+
+From this build onwards, in-app updates download the release's verified portable ZIP, check its SHA-256 and size, stage a new application image under `%LOCALAPPDATA%\\Groovio\\versions`, close only Groovio, and launch the new application. The previous image and library remain untouched; an unsuccessful startup reopens the previous version. Existing shortcuts from this build follow the active image. No MSI update, elevation, or Windows restart is required. Older builds require a one-time manual update to this version. Publication remains a manual Windows preview release, separate from Android.

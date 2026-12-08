@@ -13,7 +13,7 @@ internal data class WindowsUpdate(val run: Long, val attempt: Int, val url: Stri
 internal class WindowsUpdates(private val http: OkHttpClient) {
     companion object {
         private const val api = "https://api.github.com/repos/billyke2000s/Groovio/releases?per_page=100"
-        private const val name = "Groovio-Windows-x64-Setup.exe"
+        private const val name = "Groovio-Windows-x64-portable.zip"
         private val tag = Regex("windows-preview-([0-9]+)-([0-9]+)")
         private val checksum = Regex("[a-f0-9]{64}")
         internal fun parse(json: String, currentRun: Long, currentAttempt: Int): WindowsUpdate? {
@@ -53,7 +53,7 @@ internal class WindowsUpdates(private val http: OkHttpClient) {
     fun download(update: WindowsUpdate, dir: File, progress: (Int) -> Unit): File {
         dir.mkdirs()
         val temp = File.createTempFile("groovio-update-", ".part", dir)
-        val target = File(dir, "Groovio-${update.run}-${update.attempt}-Setup.exe")
+        val target = File(dir, "Groovio-${update.run}-${update.attempt}.zip")
         try {
             val sha = MessageDigest.getInstance("SHA-256")
             var size = 0L
@@ -67,17 +67,17 @@ internal class WindowsUpdates(private val http: OkHttpClient) {
                         val count = source.read(buffer)
                         if (count < 0) break
                         size += count
-                        check(size <= update.bytes) { "Installer exceeds declared size" }
+                        check(size <= update.bytes) { "Archive exceeds declared size" }
                         sha.update(buffer, 0, count); out.write(buffer, 0, count)
                         val percent = (size * 100 / update.bytes).toInt()
                         if (percent != last) { last = percent; progress(percent) }
                     }
                 } }
             }
-            check(size == update.bytes) { "Incomplete installer" }
+            check(size == update.bytes) { "Incomplete update archive" }
             val actual = sha.digest().joinToString("") { "%02x".format(it) }
-            check(actual == update.sha256) { "Installer checksum mismatch" }
-            temp.inputStream().use { check(it.read() == 77 && it.read() == 90) { "Not a Windows executable" } }
+            check(actual == update.sha256) { "Update archive checksum mismatch" }
+            temp.inputStream().use { check(it.read() == 80 && it.read() == 75 && it.read() == 3 && it.read() == 4) { "Not a ZIP archive" } }
             Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             return target
         } finally { temp.delete() }

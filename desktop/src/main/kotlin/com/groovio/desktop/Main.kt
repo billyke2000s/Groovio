@@ -138,7 +138,11 @@ private fun uiDefaults() {
 }
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-private class Desktop(private val factory: MediaPlayerFactory, private val testMode: Boolean = false) : JFrame("Groovio") {
+private class Desktop(private val factory: MediaPlayerFactory, private val testMode: Boolean = false, private val safeMode: Boolean = false) : JFrame("Groovio") {
+    private val homeComposed = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val searchComposed = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val miniComposed = java.util.concurrent.atomic.AtomicBoolean(false)
+    fun uiReady() = safeMode || homeComposed.get() && miniComposed.get()
     private val player = factory.mediaPlayers().newMediaPlayer()
     @Volatile private var offline = false
     @Volatile private var dataSaver = false
@@ -391,16 +395,38 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                 add(JLabel(listOfNotNull(if (saved) "Offline" else null, song.duration?.let { time(it) }).joinToString(" · ")).apply { foreground = Color(175,175,185) },BorderLayout.EAST)
             }
         }
-        if (!testMode) {
+        if (!safeMode) {
+            StartupLog.note("Creating Compose Home panel")
             val host=ComposePanel(); homePanel=host
             home.add(host,BorderLayout.CENTER)
-            host.setContent { GroovioTheme { CompositionLocalProvider(LocalDesktopArt provides sharedArtPolicy.value) { sharedHomeContent() } } }
+            host.setContent {
+                GroovioTheme { CompositionLocalProvider(LocalDesktopArt provides sharedArtPolicy.value) { sharedHomeContent() } }
+                SideEffect { homeComposed.set(true) }
+            }
+        } else {
+            home.add(JPanel(GridLayout(0,2,8,8)).apply {
+                add(button("Search music") { search.requestFocusInWindow() })
+                add(button("Liked songs") { showLibrary() })
+                add(button("Local music") { showLocalHome() })
+                add(button("Playlists") { choosePlaylist() })
+                add(button("Daily mixes") { mixes() })
+                add(button("Related music") { related() })
+                add(button("Listening history") { currentPlaylist=null; show(history.saved.asReversed()) })
+                add(button("Settings") { settings() })
+                add(button("Check updates") { checkUpdates() })
+                add(button("Podcasts") { spokenBrowse("Podcasts") })
+                add(button("Audiobooks") { spokenBrowse("Audiobooks") })
+            },BorderLayout.NORTH)
         }
         mainCards.add(home,"home")
         mainCards.add(JScrollPane(results),"tracks")
-        if (!testMode) {
+        if (!safeMode) {
+            StartupLog.note("Creating Compose search panel")
             val host=ComposePanel(); searchPanel=host
-            host.setContent { GroovioTheme { CompositionLocalProvider(LocalDesktopArt provides sharedArtPolicy.value) { sharedSearchContent() } } }
+            host.setContent {
+                GroovioTheme { CompositionLocalProvider(LocalDesktopArt provides sharedArtPolicy.value) { sharedSearchContent() } }
+                SideEffect { searchComposed.set(true) }
+            }
             mainCards.add(host,"search")
         }
         center.add(mainCards, BorderLayout.CENTER)
@@ -438,7 +464,8 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
         for (check in listOf(shuffle)) { check.foreground = textColor; check.background = panel }
         root.add(JPanel(BorderLayout(0,6)).apply {
             add(controls,BorderLayout.CENTER)
-            if (!testMode) {
+            if (!safeMode) {
+                StartupLog.note("Creating Compose mini player")
                 val host = ComposePanel().apply { preferredSize = Dimension(500,66) }
                 miniPanel = host
                 host.setContent {
@@ -447,6 +474,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                             if (sharedState.value.hasItem) MiniPlayer(sharedState.value, sharedPosition.longValue, { showFullPlayer() }, { play.doClick() }, { move(1) }, { move(-1) })
                         }
                     }
+                    SideEffect { miniComposed.set(true) }
                 }
                 add(host,BorderLayout.SOUTH)
             }
@@ -1056,20 +1084,20 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                 if (!closing) latest.onSuccess { update ->
                     if (update == null) { status.text = "No newer Windows release available."; return@onSuccess }
                     status.text = "Windows update available."
-                    if (JOptionPane.showConfirmDialog(this, "Download and verify the new Windows installer? You will confirm installation separately.", "Groovio update", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
+                    if (JOptionPane.showConfirmDialog(this, "Download and verify the new Groovio version? Windows does not need to restart.", "Groovio update", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
                         io.submit {
                             val downloaded = runCatching { WindowsUpdates(http).download(update, File(dataDir, "updates")) { percent ->
                                 SwingUtilities.invokeLater { if (!closing) status.text = "Update download: $percent%" }
                             } }
                             SwingUtilities.invokeLater {
-                                if (!closing) downloaded.onSuccess { installer ->
-                                    status.text = "Installer verified."
-                                    if (JOptionPane.showConfirmDialog(this, "Launch the verified installer and close Groovio? Library data is preserved.", "Install update", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
+                                if (!closing) downloaded.onSuccess { archive ->
+                                    status.text = "Update verified."
+                                    if (JOptionPane.showConfirmDialog(this, "Install and restart Groovio now? Windows stays running and your library is preserved.", "Install update", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
                                         runCatching {
                                             persistPlayback()
-                                            ProcessBuilder(installer.absolutePath).start()
-                                            shutdown()
-                                        }.onFailure { status.text = "Could not launch update: ${it.message}" }
+                                            WindowsUpdateInstaller.launch(archive,update)
+                                            try { shutdown() } finally { kotlin.system.exitProcess(0) }
+                                        }.onFailure { status.text = "Could not launch update: ${it.message}"; StartupLog.error(it) }
                                     }
                                 }.onFailure { status.text = "Update rejected: ${it.message}" }
                             }
@@ -1276,7 +1304,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
         if (testMode) { runCatching { preferences.removeNode() }; dataDir.deleteRecursively() }
     }
     private fun openSharedSearch() {
-        if(testMode) return
+        if(safeMode) { search.requestFocusInWindow(); return }
         homeVisible=true; currentPlaylist=null; pageTitle.text="Search"; results.clearSelection(); searchGeneration++
         searchOffline.value=offline; searchRefresh.value++
         (mainCards.layout as CardLayout).show(mainCards,"search")
@@ -1403,8 +1431,8 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
         homeCollections.value=if(offline) emptyList() else recentCollections.saved.asReversed().take(20).map { RecentCollection(it.id,it.title,"Album",it.artwork,emptyList(),source=it.id) }
         homeHidden.value=runCatching { val a=org.json.JSONArray(preferences.get("hiddenHomeCards","[]")); (0 until a.length()).map { a.getString(it) }.toSet() }.getOrDefault(emptySet())
         (mainCards.layout as CardLayout).show(mainCards,"home")
-        status.text=if(offline) "Offline mode · your local library" else "Discover music, podcasts and audiobooks."
-        if(testMode || offline) { homeMixes.value=emptyList(); homeChart.value=null; homeDiscover.value=emptyList(); homeRelated.value=null; return }
+        status.text=if(safeMode) "Compatibility mode · use Check updates to recover. Your library is unchanged." else if(offline) "Offline mode · your local library" else "Discover music, podcasts and audiobooks."
+        if(testMode || offline || safeMode) { homeMixes.value=emptyList(); homeChart.value=null; homeDiscover.value=emptyList(); homeRelated.value=null; return }
         if(homeLoading || System.currentTimeMillis()-homeLoadAt<600000) return
         homeLoading=true
         val seeds=com.groovio.app.ui.home.MixSelection.seeds(library.saved.filterNot { it.spoken }.map(::trackModel),homeRecent.value.map(::trackModel))
@@ -1426,15 +1454,20 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     }
     fun verifyStartup() {
         check(testMode)
-        check(mainCards.componentCount == 2)
+        check(mainCards.componentCount == if(safeMode) 2 else 3)
         check(homeVisible)
         val song = Song("abcdefghijk","UI smoke test","Groovio")
         show(listOf(song))
         check(songs.size() == 1 && results.selectedValue == song)
         showHome()
         check(homeVisible)
-        shutdown()
+        // Force the actual shared mini-player to compose, without starting an online stream.
+        sharedState.value = PlayerUiState(connected=true,hasItem=true,title=song.title,artist=song.artist)
+        isVisible=true
     }
+    fun verifySearch() { check(testMode); openSharedSearch() }
+    fun searchReady() = searchComposed.get()
+    fun finishStartupTest() { check(testMode); shutdown() }
     private fun showQueue() {
         currentPlaylist = null; searchGeneration++
         show(queue); queueView = true
@@ -1731,6 +1764,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     }
     private fun showFullPlayer() {
         if (current == null) { status.text = "Select a song first"; return }
+        if(safeMode) { showLegacyLandscapePlayer(); return }
         sharedWindow?.let { if (it.isDisplayable) { it.toFront(); return } }
         syncSharedPlaylists(); updateSharedState()
         val dialog = JDialog(this,"Groovio — Now playing",false)
@@ -1925,22 +1959,78 @@ private fun smokeTest() {
 }
 
 fun main(args: Array<String>) {
-    setupVlc()
     if ("--write-windows-icon" in args) { WindowsBrand.writeIco(File(args.last())); return }
-    if ("--smoke-test" in args) { smokeTest(); return }
-    if ("--ui-smoke-test" in args) {
-        SwingUtilities.invokeAndWait { uiDefaults(); Desktop(MediaPlayerFactory("--no-video", "--aout=dummy"), true).verifyStartup() }
-        println("Desktop window startup smoke test passed."); return
+    StartupLog.init()
+    if (args.firstOrNull() == "--apply-update") {
+        try { WindowsUpdateInstaller.apply(args.drop(1)) }
+        catch(e:Throwable) { StartupLog.error(e); kotlin.system.exitProcess(1) }
+        return
     }
-    val locale = Locale.getDefault()
-    NewPipe.init(NewPipeDownloader(), Localization.fromLocale(locale), ContentCountry(locale.country.ifBlank { "GB" }))
-    SwingUtilities.invokeLater {
-        uiDefaults()
-        try {
-            val factory = MediaPlayerFactory("--no-video-title-show")
-            Desktop(factory).isVisible = true
-        } catch (e: Throwable) {
-            JOptionPane.showMessageDialog(null, "Could not initialise VLC playback: " + (e.message ?: e.javaClass.simpleName), "Groovio startup error", JOptionPane.ERROR_MESSAGE)
+    val testing = "--smoke-test" in args || "--ui-smoke-test" in args
+    val postUpdate = "--post-update" in args
+    try {
+        if(!testing && !postUpdate && "--no-redirect" !in args && "--safe-mode" !in args && WindowsUpdateInstaller.redirect()) return
+        // Start with the conservative renderer on Windows; no dependency on GPU driver setup.
+        if(System.getProperty("os.name").startsWith("Windows",true) && System.getProperty("skiko.renderApi")==null) {
+            System.setProperty("skiko.renderApi","SOFTWARE")
         }
+        setupVlc()
+        if ("--smoke-test" in args) { smokeTest(); return }
+        val locale = Locale.getDefault()
+        NewPipe.init(NewPipeDownloader(), Localization.fromLocale(locale), ContentCountry(locale.country.ifBlank { "GB" }))
+        if ("--ui-smoke-test" in args) {
+            val holder = java.util.concurrent.atomic.AtomicReference<Desktop>()
+            SwingUtilities.invokeAndWait {
+                uiDefaults()
+                holder.set(Desktop(MediaPlayerFactory("--no-video","--aout=dummy"),true).also { it.verifyStartup() })
+            }
+            val app = holder.get()
+            try {
+                val deadline = System.nanoTime()+15_000_000_000L
+                while(!app.uiReady() && System.nanoTime()<deadline) Thread.sleep(100)
+                check(app.uiReady()) { "Compose Home or mini-player did not initialise" }
+                SwingUtilities.invokeAndWait { app.verifySearch() }
+                val searchDeadline=System.nanoTime()+10_000_000_000L
+                while(!app.searchReady() && System.nanoTime()<searchDeadline) Thread.sleep(100)
+                check(app.searchReady()) { "Compose search did not initialise" }
+                check(StartupLog.failure.get()==null) { "Uncaught UI error: "+StartupLog.failure.get() }
+                println("Packaged Compose Home, mini-player and search startup test passed.")
+            } finally { SwingUtilities.invokeAndWait { app.finishStartupTest() } }
+            kotlin.system.exitProcess(0)
+        }
+        val safe = "--safe-mode" in args || (!postUpdate && StartupLog.previousStartupFailed())
+        StartupLog.beginStartup()
+        StartupLog.note("Starting Groovio, compatibility mode=$safe")
+        SwingUtilities.invokeLater {
+            try {
+                uiDefaults()
+                val factory = MediaPlayerFactory("--no-video-title-show")
+                val app = try { Desktop(factory,safeMode=safe) } catch(e:Throwable) { factory.release(); throw e }
+                app.isVisible = true
+                val started=System.currentTimeMillis()
+                Timer(250) {
+                    val timer=it.source as Timer
+                    if (app.uiReady() && System.currentTimeMillis()-started>=1500 && StartupLog.failure.get()==null) {
+                        timer.stop(); StartupLog.ready()
+                        if(postUpdate) WindowsUpdateInstaller.signalReady()
+                    } else if(System.currentTimeMillis()-started>15000 || StartupLog.failure.get()!=null) {
+                        timer.stop()
+                        StartupLog.note("Compose startup failed to become ready")
+                        if(!safe) {
+                            JOptionPane.showMessageDialog(null,"Groovio could not initialise its interface. Reopen it for compatibility mode. Logs: "+StartupLog.file.absolutePath,"Groovio",JOptionPane.ERROR_MESSAGE)
+                            kotlin.system.exitProcess(1)
+                        }
+                    }
+                }.start()
+            } catch(e:Throwable) {
+                StartupLog.error(e)
+                JOptionPane.showMessageDialog(null,"Groovio startup failed: "+(e.message?:e.javaClass.simpleName)+"\nLog: "+StartupLog.file.absolutePath,"Groovio startup error",JOptionPane.ERROR_MESSAGE)
+                kotlin.system.exitProcess(1)
+            }
+        }
+    } catch(e:Throwable) {
+        StartupLog.error(e)
+        if(!testing) runCatching { JOptionPane.showMessageDialog(null,"Groovio could not start. Log: "+StartupLog.file.absolutePath,"Groovio startup error",JOptionPane.ERROR_MESSAGE) }
+        kotlin.system.exitProcess(1)
     }
 }
