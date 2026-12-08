@@ -25,7 +25,7 @@ import javax.swing.border.EmptyBorder
 import javax.sound.sampled.*
 import kotlin.math.*
 
-internal data class Song(val id: String, val title: String, val artist: String = "", val file: String = "", val duration: Long? = null, val artwork: String? = null, val spoken: Boolean = false) {
+internal data class Song(val id: String, val title: String, val artist: String = "", val file: String = "", val duration: Long? = null, val artwork: String? = null, val spoken: Boolean = false, val playedAt: Long? = null) {
     override fun toString() = if (artist.isBlank()) title else "$title  —  $artist"
     companion object {
         fun online(t: OnlineTrack) = Song(t.id, t.title, t.artist.orEmpty(), duration = t.durationMs, artwork = t.thumbnailUrl)
@@ -41,7 +41,7 @@ internal class Library(private val file: File) {
             val count = p.getProperty("count", "0").toInt().coerceIn(0, 100000)
             repeat(count) { i ->
                 val id = p.getProperty("$i.id") ?: return@repeat
-                saved += Song(id, p.getProperty("$i.title", id), p.getProperty("$i.artist", ""), p.getProperty("$i.file", ""), p.getProperty("$i.duration")?.toLongOrNull(), p.getProperty("$i.artwork")?.takeIf { it.isNotBlank() }, p.getProperty("$i.spoken") == "true")
+                saved += Song(id, p.getProperty("$i.title", id), p.getProperty("$i.artist", ""), p.getProperty("$i.file", ""), p.getProperty("$i.duration")?.toLongOrNull(), p.getProperty("$i.artwork")?.takeIf { it.isNotBlank() }, p.getProperty("$i.spoken") == "true", p.getProperty("$i.playedAt")?.toLongOrNull())
             }
         }
     }
@@ -53,12 +53,16 @@ internal class Library(private val file: File) {
     fun add(song: Song) {
         replace(saved.filterNot { it.id == song.id && it.file == song.file } + song)
     }
+    fun recordPlay(song: Song) {
+        val time = System.currentTimeMillis()
+        replace((saved.filter { (it.playedAt ?: time) >= time - 180L * 24 * 60 * 60 * 1000 } + song.copy(playedAt = time)).takeLast(10000))
+    }
     fun replace(next: List<Song>) {
         file.parentFile.mkdirs()
         val p = Properties()
         p["count"] = next.size.toString()
         next.forEachIndexed { i, s ->
-            p["$i.id"] = s.id; p["$i.title"] = s.title; p["$i.artist"] = s.artist; p["$i.file"] = s.file; p["$i.duration"] = s.duration?.toString().orEmpty(); p["$i.artwork"] = s.artwork.orEmpty(); p["$i.spoken"] = s.spoken.toString()
+            p["$i.id"] = s.id; p["$i.title"] = s.title; p["$i.artist"] = s.artist; p["$i.file"] = s.file; p["$i.duration"] = s.duration?.toString().orEmpty(); p["$i.artwork"] = s.artwork.orEmpty(); p["$i.spoken"] = s.spoken.toString(); p["$i.playedAt"] = s.playedAt?.toString().orEmpty()
         }
         val temp = File.createTempFile("library-", ".tmp", file.parentFile)
         try {
@@ -136,6 +140,9 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private var fadeIn = false
     private var playbackStarted = false
     private var currentDownloadView = false
+    private var trayIcon: TrayIcon? = null
+    private var closeToTray = true
+    private var chosenOutput: String? = null
     private var fadeSeconds = 0
     private var videoWindow: JDialog? = null
     private var videoPlayer: uk.co.caprica.vlcj.player.embedded.EmbeddedMediaPlayer? = null
@@ -183,8 +190,10 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             minimumSize = Dimension(185, 0)
             add(brand); add(Box.createVerticalStrut(24))
             add(button("Search") { search.requestFocusInWindow() }); add(Box.createVerticalStrut(8))
-            add(button("Jump back in") { currentPlaylist = null; searchGeneration++; show(history.saved.asReversed().take(50)); status.text = "Jump back in" }); add(Box.createVerticalStrut(8))
+            add(button("Jump back in") { currentPlaylist = null; searchGeneration++; show(history.saved.asReversed().distinctBy { it.id }.take(50)); status.text = "Jump back in" }); add(Box.createVerticalStrut(8))
             add(button("Daily Mixes") { mixes() }); add(Box.createVerticalStrut(8))
+            add(button("On Repeat") { onRepeat() }); add(Box.createVerticalStrut(8))
+            add(button("Forgotten favourites") { forgotten() }); add(Box.createVerticalStrut(8))
             add(button("More like this") { related() }); add(Box.createVerticalStrut(8))
             add(button("Discover") { discover() }); add(Box.createVerticalStrut(8))
             add(button("Followed shows") { currentPlaylist = null; searchGeneration++; show(followed.saved); status.text = "Followed podcasts and audiobooks" }); add(Box.createVerticalStrut(8))
@@ -192,7 +201,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             add(button("Open audio files") { openFiles() }); add(Box.createVerticalStrut(8))
             add(button("Playlists") { choosePlaylist() }); add(Box.createVerticalStrut(8))
             add(button("Downloads") { currentPlaylist = null; searchGeneration++; show(downloadLibrary.saved.filter { File(it.file).isFile }); currentDownloadView = true; status.text = "Offline downloads" }); add(Box.createVerticalStrut(8))
-            add(button("History") { currentPlaylist = null; searchGeneration++; show(history.saved.asReversed()); status.text = "Recently played" }); add(Box.createVerticalStrut(8))
+            add(button("History") { currentPlaylist = null; searchGeneration++; show(history.saved.asReversed().distinctBy { it.id }); status.text = "Recently played" }); add(Box.createVerticalStrut(8))
             add(button("UK charts") { chart() }); add(Box.createVerticalStrut(8))
             add(button("Settings") { settings() }); add(Box.createVerticalStrut(8))
             add(button("Library backup") { backupMenu() }); add(Box.createVerticalStrut(8))
@@ -243,7 +252,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             add(JPanel(FlowLayout(FlowLayout.CENTER, 12, 4)).apply {
                 add(button("Previous") { move(-1) }); add(play); add(button("Next") { move(1) })
                 add(button("Stop") { stop() }); add(button("Video") { openVideo() }); add(button("Lyrics") { lyrics() }); add(button("Queue") { currentPlaylist = null; searchGeneration++; show(queue) })
-                add(button("Save") { current?.let(::toggleSave) })
+                add(button("Save") { current?.let(::toggleSave) }); add(button("Output") { selectOutput() })
                 add(shuffle); add(repeat); add(JLabel("Volume")); add(volume)
             }, BorderLayout.SOUTH)
         }
@@ -277,8 +286,8 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         })
         addWindowListener(object : WindowAdapter() {
             override fun windowClosing(e: WindowEvent) {
-                persistPlayback(); closeVideo(false); closing = true; generation++; searchGeneration++; timer.stop(); lyricTimer?.stop(); lyricDialog?.dispose(); io.shutdownNow()
-                player.release(); factory.release(); dispose()
+                if (closeToTray && trayIcon != null) { isVisible = false; return }
+                shutdown()
             }
         })
         offline = preferences.getBoolean("offline", false)
@@ -290,6 +299,9 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         downloadsEnabled = preferences.getBoolean("downloadsEnabled", true)
         spokenSpeed = preferences.getFloat("spokenSpeed", 1f).coerceIn(0.5f, 2f)
         eqEnabled = preferences.getBoolean("eqEnabled", false)
+        closeToTray = preferences.getBoolean("closeToTray", true)
+        chosenOutput = preferences.get("audioOutput", "").ifBlank { null }
+        installTray()
         fadeSeconds = preferences.getInt("fadeSeconds", 0).coerceIn(0, 12)
         volume.value = preferences.getInt("volume", 80).coerceIn(0,100)
         shuffle.isSelected = preferences.getBoolean("shuffle", false)
@@ -545,6 +557,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         val dl = JCheckBox("Enable downloads", downloadsEnabled)
         val eqOn = JCheckBox("Enable equaliser", eqEnabled)
         val speed = JSpinner(SpinnerNumberModel(spokenSpeed.toDouble(), 0.5, 2.0, 0.1))
+        val tray = JCheckBox("Keep playing when window closes", closeToTray)
         val fade = JSpinner(SpinnerNumberModel(fadeSeconds, 0, 12, 1))
         val presets = JComboBox(EqualizerPresets.all.map { it.name }.toTypedArray())
         val sliders = List(5) { JSlider(-10, 10, preferences.getInt("eq$it", 0).coerceIn(-10, 10)).apply { majorTickSpacing = 5; paintTicks = true; paintLabels = true } }
@@ -552,7 +565,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         val sleep = JSpinner(SpinnerNumberModel(0, 0, 720, 5))
         val controls = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
-            add(off); add(saver); add(norm); add(auto); add(skip); add(prep); add(dl); add(eqOn)
+            add(off); add(saver); add(norm); add(auto); add(skip); add(prep); add(dl); add(eqOn); add(tray)
             add(JLabel("Podcast / audiobook speed")); add(speed)
             add(JLabel("Track fade out/in (seconds; 0 off)")); add(fade)
             add(button("Windows sound output") { runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI("ms-settings:sound")) }.onFailure { status.text = "Open Windows Settings → System → Sound." } })
@@ -566,6 +579,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             normalise = norm.isSelected; fadeSeconds = fade.value as Int
             autoplay = auto.isSelected; skipFailed = skip.isSelected; prepareNext = prep.isSelected
             downloadsEnabled = dl.isSelected; eqEnabled = eqOn.isSelected; spokenSpeed = (speed.value as Double).toFloat()
+            closeToTray = tray.isSelected; preferences.putBoolean("closeToTray", closeToTray)
             preferences.putBoolean("autoplay", autoplay); preferences.putBoolean("skipFailed", skipFailed)
             preferences.putBoolean("prepareNext", prepareNext); preferences.putBoolean("downloadsEnabled", downloadsEnabled)
             preferences.putBoolean("eqEnabled", eqEnabled); preferences.putFloat("spokenSpeed", spokenSpeed)
@@ -713,7 +727,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                 require(chooser.selectedFile.length() <= 8L * 1024 * 1024) { "Backup too large" }
                 val imported = PortableBackup.decode(chooser.selectedFile.readText())
                 library.replace((library.saved + imported.likes).distinctBy { it.id })
-                history.replace((history.saved + imported.history).distinctBy { it.id })
+                history.replace((history.saved + imported.history).distinctBy { it.id to it.playedAt }.sortedBy { it.playedAt ?: 0 }.takeLast(10000))
                 imported.playlists.forEach { (name, tracks) ->
                     val safe = name.replace(Regex("[^a-zA-Z0-9 _-]"), "_").take(70).ifBlank { "Imported playlist" }
                     var file = File(playlists, "$safe.properties")
@@ -746,7 +760,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
                                         runCatching {
                                             persistPlayback()
                                             ProcessBuilder(installer.absolutePath).start()
-                                            dispatchEvent(WindowEvent(this, WindowEvent.WINDOW_CLOSING))
+                                            shutdown()
                                         }.onFailure { status.text = "Could not launch update: ${it.message}" }
                                     }
                                 }.onFailure { status.text = "Update rejected: ${it.message}" }
@@ -897,6 +911,64 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         if (currentDownloadView) { show(downloadLibrary.saved); currentDownloadView = true }
         status.text = "Removed ${removed.size} downloaded copies."
     }
+    private fun selectOutput() {
+        val devices = runCatching { player.audio().outputDevices() }.getOrDefault(emptyList())
+        if (devices.isEmpty()) { status.text = "Start playback to list audio outputs."; return }
+        val names = listOf("System default") + devices.map { it.longName }
+        val option = JOptionPane.showInputDialog(this, "Playback output", "Audio device", JOptionPane.PLAIN_MESSAGE, null, names.toTypedArray(), names[0]) as? String ?: return
+        val idx = names.indexOf(option)
+        val id = if (idx > 0) devices[idx - 1].deviceId else null
+        runCatching {
+            player.audio().setOutputDevice(null, id)
+            chosenOutput = id; preferences.put("audioOutput", id.orEmpty())
+            status.text = "Selected: $option"
+        }.onFailure { status.text = "Audio output could not be changed: ${it.message}" }
+    }
+    private fun onRepeat() {
+        currentPlaylist = null; searchGeneration++
+        val after = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+        val repeated = history.saved.filter { (it.playedAt ?: 0L) >= after }.groupBy { it.id }.values
+            .sortedByDescending { it.size }.map { it.last() }.take(50)
+        show(repeated); status.text = "On Repeat — last 30 days"
+    }
+    private fun forgotten() {
+        currentPlaylist = null; searchGeneration++
+        val after = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+        val recent = history.saved.filter { (it.playedAt ?: 0L) >= after }.map { it.id }.toSet()
+        show(library.saved.filterNot { it.id in recent }.take(50)); status.text = "Forgotten favourites"
+    }
+    private fun installTray() {
+        if (!SystemTray.isSupported()) return
+        runCatching {
+            val image = java.awt.image.BufferedImage(32, 32, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+            val g = image.createGraphics()
+            try {
+                g.color = coral; g.fillRoundRect(0, 0, 32, 32, 12, 12)
+                g.color = bg; g.font = Font("SansSerif", Font.BOLD, 24); g.drawString("G", 6, 25)
+            } finally { g.dispose() }
+            val menu = PopupMenu()
+            fun item(label: String, action: () -> Unit) { menu.add(MenuItem(label).apply { addActionListener { SwingUtilities.invokeLater { if (!closing) action() } } }) }
+            item("Open Groovio") { isVisible = true; toFront() }
+            item("Play / pause") { play.doClick() }
+            item("Previous") { move(-1) }
+            item("Next") { move(1) }
+            item("Stop") { stop() }
+            menu.addSeparator()
+            item("Quit") { shutdown() }
+            val icon = TrayIcon(image, "Groovio", menu).apply {
+                isImageAutoSize = true
+                addActionListener { SwingUtilities.invokeLater { if (!closing) { isVisible = true; toFront() } } }
+            }
+            SystemTray.getSystemTray().add(icon); trayIcon = icon
+        }
+    }
+    private fun shutdown() {
+        if (closing) return
+        persistPlayback(); closeVideo(false); closing = true; generation++; searchGeneration++
+        timer.stop(); lyricTimer?.stop(); lyricDialog?.dispose(); io.shutdownNow()
+        trayIcon?.let { SystemTray.getSystemTray().remove(it) }; trayIcon = null
+        player.release(); factory.release(); dispose()
+    }
     private fun time(ms: Long): String { val seconds = ms.coerceAtLeast(0) / 1000; return "%d:%02d".format(seconds / 60, seconds % 60) }
     private fun updateProgress() {
         if (closing) return
@@ -912,8 +984,10 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             val remaining = length - elapsed
             if (!playbackStarted && elapsed >= 0) {
                 playbackStarted = true; consecutiveFailures = 0
-                current?.let { runCatching { history.add(it) } }
+                current?.let { runCatching { history.recordPlay(it) } }
                 player.controls().setRate(if (current?.spoken == true) spokenSpeed else 1f)
+                chosenOutput?.let { player.audio().setOutputDevice(null, it) }
+                trayIcon?.toolTip = "Groovio — " + (current?.title ?: "Playing")
             }
             val outGain = if (fadeSeconds > 0 && length > 0 && remaining in 0..(fadeSeconds * 1000L)) remaining.toDouble() / (fadeSeconds * 1000L) else 1.0
             val inGain = if (fadeIn && fadeSeconds > 0 && elapsed >= 0) (elapsed.toDouble() / (fadeSeconds * 1000L)).coerceIn(0.0, 1.0) else 1.0

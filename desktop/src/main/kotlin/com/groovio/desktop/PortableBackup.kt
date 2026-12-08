@@ -22,7 +22,7 @@ internal object PortableBackup {
             songs.filter(::valid).forEachIndexed { position, s -> entries.put(JSONObject().put("playlist", id).put("position", position).put("id", "yt:${s.id}")) }
         }
         val past = JSONArray()
-        history.filter(::valid).forEachIndexed { i, s -> past.put(JSONObject().put("id", "yt:${s.id}").put("at", now - history.size + i)) }
+        history.filter { valid(it) && it.playedAt != null }.forEach { s -> past.put(JSONObject().put("id", "yt:${s.id}").put("at", s.playedAt)) }
         return JSONObject().put("format", "groovio").put("version", 1).put("tracks", tracks).put("likes", favorites).put("playlists", playlists).put("entries", entries).put("history", past).toString(2)
     }
     fun decode(text: String): ImportedLibrary {
@@ -43,7 +43,7 @@ internal object PortableBackup {
             }
         }.associateBy { "yt:${it.id}" }
         val likes = items("likes").mapNotNull { tracks[it.getString("id")] }
-        val history = items("history").sortedBy { it.optLong("at") }.mapNotNull { tracks[it.getString("id")] }
+        val history = items("history").sortedBy { it.optLong("at") }.mapNotNull { row -> tracks[row.getString("id")]?.copy(playedAt = row.getLong("at")) }
         val entries = items("entries").groupBy { it.getLong("playlist") }
         val lists = items("playlists").map { p ->
             p.getString("name").take(200) to entries[p.getLong("id")].orEmpty().sortedBy { it.getInt("position") }.mapNotNull { tracks[it.getString("id")] }
