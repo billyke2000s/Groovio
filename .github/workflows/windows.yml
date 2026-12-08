@@ -79,6 +79,9 @@ jobs:
           $smoke = Start-Process -FilePath (Resolve-Path 'package/Groovio/Groovio.exe').Path -ArgumentList '--smoke-test' -PassThru
           if (!$smoke.WaitForExit(30000)) { $smoke.Kill(); throw 'Packaged player smoke test timed out' }
           if ($smoke.ExitCode -ne 0) { throw "Packaged smoke test failed: $($smoke.ExitCode)" }
+          $ui = Start-Process -FilePath (Resolve-Path 'package/Groovio/Groovio.exe').Path -ArgumentList '--ui-smoke-test' -PassThru
+          if (!$ui.WaitForExit(30000)) { $ui.Kill(); throw 'Packaged desktop startup test timed out' }
+          if ($ui.ExitCode -ne 0) { throw "Packaged desktop startup test failed: $($ui.ExitCode)" }
           New-Item -ItemType Directory -Force out | Out-Null
           Compress-Archive -Path package/Groovio -DestinationPath out/Groovio-Windows-x64-portable.zip
           jpackage --type exe --name Groovio --app-image package/Groovio --dest out --app-version $version --vendor Groovio --win-menu --win-shortcut --win-dir-chooser --win-upgrade-uuid 19c87065-9fd5-49da-8945-74dca20aa60b

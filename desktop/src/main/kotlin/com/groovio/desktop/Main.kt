@@ -102,13 +102,13 @@ private fun uiDefaults() {
     UIManager.put("TextField.font", Font("SansSerif", Font.PLAIN, 16))
 }
 
-private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio") {
+private class Desktop(private val factory: MediaPlayerFactory, private val testMode: Boolean = false) : JFrame("Groovio") {
     private val player = factory.mediaPlayers().newMediaPlayer()
     @Volatile private var offline = false
     @Volatile private var dataSaver = false
     private val music = YouTubeMusic(dataSaver = { dataSaver }, onlineAllowed = { !offline })
     private val spotify = SpotifyImporter()
-    private val dataDir = File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "Groovio/desktop")
+    private val dataDir = if (testMode) Files.createTempDirectory("groovio-ui-test").toFile() else File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "Groovio/desktop")
     private val lyricsRepository = LyricsRepository(File(dataDir, "lyrics"))
     private val downloadLibrary = Library(File(dataDir, "downloads.properties"))
     private val history = Library(File(dataDir, "history.properties"))
@@ -123,7 +123,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private var artGeneration = 0
     private var currentPlaylist: Library? = null
     private var playlistFile: File? = null
-    private val preferences = java.util.prefs.Preferences.userRoot().node("com/groovio/desktop")
+    private val preferences = java.util.prefs.Preferences.userRoot().node(if (testMode) "com/groovio/test-${java.util.UUID.randomUUID()}" else "com/groovio/desktop")
     private val queueStore = Library(File(dataDir, "queue.properties"))
     private val followed = Library(File(dataDir, "spoken.properties"))
     private val spokenCollections = Library(File(dataDir, "spoken-collections.properties"))
@@ -176,8 +176,12 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
     private var cachedMixDay = ""
     private var cachedMixes = emptyList<Pair<String, List<Song>>>()
     private val io = Executors.newFixedThreadPool(3) { r -> Thread(r, "groovio-network").apply { isDaemon = true } }
-    private val library = Library(File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "Groovio/desktop/library.properties"))
+    private val library = Library(File(dataDir, "library.properties"))
     private val songs = DefaultListModel<Song>()
+    private val mainCards = JPanel(CardLayout())
+    private val home = JPanel()
+    private val pageTitle = JLabel("Home")
+    private var homeVisible = false
     private val results = JList(songs)
     private val search = JTextField()
     private val status = JLabel("Search for music or open a local audio file.")
@@ -218,6 +222,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             border = EmptyBorder(16, 12, 16, 12)
             minimumSize = Dimension(185, 0)
             add(brand); add(Box.createVerticalStrut(24))
+            add(button("Home") { showHome() }); add(Box.createVerticalStrut(8))
             add(button("Search") { search.requestFocusInWindow() }); add(Box.createVerticalStrut(8))
             add(button("Last Groove") { recentSearches() }); add(Box.createVerticalStrut(8))
             add(button("Recent collections") { collectionHistory() }); add(Box.createVerticalStrut(8))
@@ -253,7 +258,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         }
         search.toolTipText = "Song, artist or YouTube video link"
         search.addActionListener { runSearch() }
-        center.add(searchRow, BorderLayout.NORTH)
+        center.add(JPanel(BorderLayout(0, 8)).apply { pageTitle.font = Font("SansSerif", Font.BOLD, 24); add(pageTitle, BorderLayout.NORTH); add(searchRow, BorderLayout.CENTER) }, BorderLayout.NORTH)
         results.selectionMode = ListSelectionModel.SINGLE_SELECTION
         val songMenu = JPopupMenu()
         fun menu(label: String, action: (Song) -> Unit) {
@@ -298,10 +303,33 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         results.actionMap.put("play", object : AbstractAction() {
             override fun actionPerformed(e: ActionEvent) = playSelected()
         })
-        center.add(JScrollPane(results), BorderLayout.CENTER)
+        results.fixedCellHeight = 58
+        results.cellRenderer = ListCellRenderer<Song> { _, song, _, selected, _ ->
+            JPanel(BorderLayout(12,0)).apply {
+                isOpaque = true; background = if (selected) Color(100,54,59) else panel
+                border = EmptyBorder(8,14,8,14)
+                val playing = current?.id == song.id
+                val icon = JLabel(if (playing) "▶" else "♪",SwingConstants.CENTER).apply {
+                    preferredSize = Dimension(32,32); foreground = coral; font = Font("SansSerif",Font.BOLD,22)
+                }
+                add(icon,BorderLayout.WEST)
+                add(JPanel(GridLayout(2,1)).apply {
+                    isOpaque = false
+                    add(JLabel(song.title).apply { foreground = if (playing) coral else textColor; font = Font("SansSerif",Font.BOLD,15) })
+                    add(JLabel(song.artist.ifBlank { if (song.file.isNotBlank()) "Local file" else "Online track" }).apply { foreground = Color(175,175,185); font = Font("SansSerif",Font.PLAIN,12) })
+                },BorderLayout.CENTER)
+                val saved = song.file.isNotBlank() || downloadLibrary.saved.any { it.id == song.id }
+                add(JLabel(listOfNotNull(if (saved) "Offline" else null, song.duration?.let { time(it) }).joinToString(" · ")).apply { foreground = Color(175,175,185) },BorderLayout.EAST)
+            }
+        }
+        home.layout = BoxLayout(home,BoxLayout.Y_AXIS)
+        home.border = EmptyBorder(10,10,10,10)
+        mainCards.add(JScrollPane(home),"home")
+        mainCards.add(JScrollPane(results),"tracks")
+        center.add(mainCards, BorderLayout.CENTER)
         center.add(JPanel(BorderLayout(8, 4)).apply {
             add(status, BorderLayout.NORTH)
-            add(JPanel(FlowLayout(FlowLayout.LEFT)).apply {
+            add(JPanel(GridLayout(0,3,6,6)).apply {
                 add(button("Play selected") { playSelected() })
                 add(button("Save / remove selected") { results.selectedValue?.let(::toggleSave) })
                 add(button("Add to playlist") { results.selectedValue?.let { choosePlaylist(it) } })
@@ -323,7 +351,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             border = EmptyBorder(12, 16, 12, 16)
             add(JPanel(GridLayout(2, 1)).apply { add(title); add(info) }, BorderLayout.NORTH)
             add(JPanel(BorderLayout(8, 0)).apply { add(seek, BorderLayout.CENTER); add(clock, BorderLayout.EAST) }, BorderLayout.CENTER)
-            add(JPanel(FlowLayout(FlowLayout.CENTER, 12, 4)).apply {
+            add(JPanel(GridLayout(0,7,6,6)).apply {
                 add(button("Previous") { move(-1) }); add(play); add(button("Next") { move(1) })
                 add(button("Stop") { stop() }); add(button("Video") { openVideo() }); add(button("Now playing") { showFullPlayer() }); add(button("Lyrics") { lyrics() }); add(button("Queue") { showQueue() })
                 add(button("Save") { current?.let(::toggleSave) }); add(button("Output") { selectOutput() })
@@ -376,11 +404,10 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         unmeteredOnly = preferences.getBoolean("unmeteredOnly", true)
         highResolutionArt = preferences.getBoolean("highResolutionArt", false)
         landscapeMode = preferences.get("landscapeMode", "off").takeIf { it in listOf("off","wifi","always") } ?: "off"
-        refreshNetwork()
+        if (!testMode) refreshNetwork()
         closeToTray = preferences.getBoolean("closeToTray", true)
         chosenOutput = preferences.get("audioOutput", "").ifBlank { null }
-        installTray()
-        mediaSession = WindowsMediaSession.start { action -> SwingUtilities.invokeLater { if (!closing) handleMediaAction(action) } }
+        if (!testMode) { installTray(); mediaSession = WindowsMediaSession.start { action -> SwingUtilities.invokeLater { if (!closing) handleMediaAction(action) } } }
         fadeSeconds = preferences.getInt("fadeSeconds", 0).coerceIn(0, 12)
         volume.value = preferences.getInt("volume", 80).coerceIn(0,100)
         shuffle.isSelected = preferences.getBoolean("shuffle", false)
@@ -407,13 +434,15 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
             rootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(key), key)
             rootPane.actionMap.put(key, object : AbstractAction() { override fun actionPerformed(e: ActionEvent) { action() } })
         }
-        timer.start()
+        showHome()
+        if (!testMode) timer.start()
     }
 
     private fun button(label: String, action: () -> Unit) = JButton(label).apply {
         isFocusPainted = false; addActionListener { action() }
     }
     private fun show(items: List<Song>) {
+        homeVisible = false; pageTitle.text = "Music"; (mainCards.layout as CardLayout).show(mainCards,"tracks")
         activeSpokenCollection = null
         currentDownloadView = false; queueView = false
         songs.clear(); items.forEach(songs::addElement)
@@ -483,7 +512,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         }
     }
     private fun playSelected() {
-        if (results.selectedIndex < 0) return
+        if (homeVisible || results.selectedIndex < 0) return
         if (!queueView) { queue = (0 until songs.size()).map { songs.getElementAt(it) }; shuffleQueue = emptyList(); shuffleOrder = emptyList() }
         index = results.selectedIndex
         rebuildShuffle()
@@ -512,7 +541,7 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         stop()
         val request = ++generation
         val downloaded = downloadLibrary.saved.firstOrNull { it.id == song.id && File(it.file).isFile }
-        current = song; title.text = song.title; info.text = song.artist; loadArt(song); lyricDialog?.dispose(); lyricTimer?.stop()
+        current = song; title.text = song.title; info.text = song.artist; results.repaint(); loadArt(song); lyricDialog?.dispose(); lyricTimer?.stop()
         resolving = true; play.text = "Cancel"; status.text = "Opening audio…"
         io.submit {
             val answer = runCatching {
@@ -1157,6 +1186,47 @@ private class Desktop(private val factory: MediaPlayerFactory) : JFrame("Groovio
         trayIcon?.let { SystemTray.getSystemTray().remove(it) }; trayIcon = null
         mediaSession?.close(); mediaSession = null
         player.release(); factory.release(); dispose()
+        if (testMode) { runCatching { preferences.removeNode() }; dataDir.deleteRecursively() }
+    }
+    private fun showHome() {
+        searchGeneration++; currentPlaylist = null; activeSpokenCollection = null
+        homeVisible = true; pageTitle.text = "Home"; results.clearSelection()
+        home.removeAll()
+        fun section(title: String, cards: List<Pair<String,()->Unit>>) {
+            if (cards.isEmpty()) return
+            home.add(JLabel(title).apply { alignmentX = Component.LEFT_ALIGNMENT; font = Font("SansSerif",Font.BOLD,20); foreground = textColor; border = EmptyBorder(12,2,10,2) })
+            val grid = JPanel(GridLayout(0,2,10,10)).apply {
+                isOpaque = false; alignmentX = Component.LEFT_ALIGNMENT; maximumSize = Dimension(Int.MAX_VALUE,((cards.size+1)/2)*76)
+                for ((name,action) in cards) add(button(name,action).apply { horizontalAlignment = SwingConstants.LEFT; border = EmptyBorder(14,16,14,16); preferredSize = Dimension(180,66); foreground = textColor; background = Color(47,43,52) })
+            }
+            home.add(grid); home.add(Box.createVerticalStrut(8))
+        }
+        val available = (downloadLibrary.saved + localLibrary.saved).filter { File(it.file).isFile }.distinctBy { it.id }
+        val recent = history.saved.asReversed().filter { !it.spoken && (!offline || it.file.isNotBlank() && File(it.file).isFile || available.any { a -> a.id == it.id }) }.distinctBy { it.id }.take(6)
+        section("Jump back in", recent.map { song -> song.title to { queue = recent; index = recent.indexOf(song); start(song) } })
+        section("Your library", listOf(
+            "Liked songs · ${library.saved.size}" to { showLibrary() },
+            "Your music · ${available.size}" to { show(available); pageTitle.text = "Your music" },
+            "Playlists" to { choosePlaylist() },
+            "Listening history" to { show(recent); pageTitle.text = "Listening history" }
+        ))
+        if (!offline) section("Made for you", listOf("Daily Mixes" to { mixes() }, "On Repeat" to { onRepeat() }, "Forgotten favourites" to { forgotten() }, "More like this" to { related() }, "UK top songs" to { chart() }, "Browse genres" to { discover() }))
+        section("Explore", listOf("Podcasts" to { spokenBrowse("Podcasts") }, "Audiobooks" to { spokenBrowse("Audiobooks") }, "Last Groove" to { recentSearches() }, "Recent collections" to { collectionHistory() }))
+        home.add(Box.createVerticalGlue())
+        (mainCards.layout as CardLayout).show(mainCards,"home")
+        home.revalidate(); home.repaint()
+        status.text = if (offline) "Offline mode · your local library" else "Discover music, podcasts and audiobooks."
+    }
+    fun verifyStartup() {
+        check(testMode)
+        check(mainCards.componentCount == 2)
+        check(homeVisible)
+        val song = Song("abcdefghijk","UI smoke test","Groovio")
+        show(listOf(song))
+        check(songs.size() == 1 && results.selectedValue == song)
+        showHome()
+        check(homeVisible)
+        shutdown()
     }
     private fun showQueue() {
         currentPlaylist = null; searchGeneration++
@@ -1554,6 +1624,10 @@ private fun smokeTest() {
 fun main(args: Array<String>) {
     setupVlc()
     if ("--smoke-test" in args) { smokeTest(); return }
+    if ("--ui-smoke-test" in args) {
+        SwingUtilities.invokeAndWait { uiDefaults(); Desktop(MediaPlayerFactory("--no-video", "--aout=dummy"), true).verifyStartup() }
+        println("Desktop window startup smoke test passed."); return
+    }
     val locale = Locale.getDefault()
     NewPipe.init(NewPipeDownloader(), Localization.fromLocale(locale), ContentCountry(locale.country.ifBlank { "GB" }))
     SwingUtilities.invokeLater {
