@@ -36,10 +36,10 @@ internal static class Program
             Console.Error.WriteLine("Groovio requires 64-bit Windows."); return 1;
         }
         Directory.CreateDirectory(Root);
-        using var mutex=new Mutex(false,@"Local\Groovio.AndroidWrapper");
-        bool locked;
-        try { locked=mutex.WaitOne(0); } catch(AbandonedMutexException) { locked=true; }
-        if(!locked) { Console.WriteLine("Groovio is already starting."); return 0; }
+        FileStream launchLock;
+        try { launchLock=File.Open(Path.Combine(Root,"launch.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None); }
+        catch(IOException) { Console.WriteLine("Groovio is already starting."); return 0; }
+        using var heldLock=launchLock;
         try {
             Console.Title="Groovio";
             Console.WriteLine("Groovio — original Android application");
@@ -69,7 +69,7 @@ internal static class Program
             Console.Error.WriteLine(e.Message);
             Console.Error.WriteLine("Log: "+Path.Combine(Root,"launcher.log"));
             Console.Write("Press Enter to close."); Console.ReadLine(); return 1;
-        } finally { mutex.ReleaseMutex(); }
+        }
     }
     static void Configure() {
         Directory.CreateDirectory(Sdk);
@@ -139,7 +139,7 @@ internal static class Program
         hash=Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
         var dir=Path.Combine(Root,"apk"); Directory.CreateDirectory(dir);
         var file=Path.Combine(dir,hash+".apk");
-        if(!File.Exists(file)) {
+        if(!File.Exists(file) || !HashMatches(file,hash)) {
             input.Position=0;
             var temp=file+".part";
             using(var output=File.Create(temp)) input.CopyTo(output);
@@ -149,6 +149,7 @@ internal static class Program
         using(var output=File.Create(Path.Combine(Root,"LICENSE.txt"))) license?.CopyTo(output);
         return file;
     }
+    static bool HashMatches(string file,string expected) { using var stream=File.OpenRead(file); return Convert.ToHexString(SHA256.HashData(stream)).Equals(expected,StringComparison.OrdinalIgnoreCase); }
     static async Task OpenDevice() {
         await Run(Adb,["start-server"],timeout:30);
         var devices=await Run(Adb,["devices"],timeout:30);
