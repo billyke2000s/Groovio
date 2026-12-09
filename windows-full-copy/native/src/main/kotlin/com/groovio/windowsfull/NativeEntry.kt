@@ -27,7 +27,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import android.content.res.Configuration
 import com.groovio.app.GroovioApplication
-import com.groovio.app.MainActivity
+import com.groovio.app.ui.GroovioApp
+import com.groovio.app.ui.theme.GroovioTheme
+import com.groovio.app.online.SpotifyLinks
 import com.groovio.app.playback.PlayerViewModel
 import com.groovio.app.ui.home.HomeViewModel
 import com.groovio.app.ui.library.LibraryViewModel
@@ -36,7 +38,7 @@ import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import kotlinx.coroutines.cancel
 
-/** Calls the real MainActivity.onCreate; the original setContent callback owns all screen layout. */
+/** Native Windows entry point invoking the original Compose root directly. */
 fun main(args:Array<String>) {
     System.setProperty("kotlinx.coroutines.fast.service.loader","false")
     val smoke="--ui-smoke-test" in args
@@ -66,15 +68,12 @@ fun main(args:Array<String>) {
     app.onCreate()
     if(smoke)app.settings.setOfflineOnly(true)
     note("Original GroovioApplication.onCreate completed")
-    val activity=MainActivity()
-    activity.attach(app)
     val sharedArgs=args.filterNot{it=="--post-update" || it=="--no-redirect"}
-    if(!smoke && sharedArgs.isNotEmpty()) activity.intent=android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-        type="text/plain";putExtra(android.content.Intent.EXTRA_TEXT,sharedArgs.joinToString(" ").take(2000))
+    if(!smoke && sharedArgs.isNotEmpty()) {
+        val text=sharedArgs.joinToString(" ").take(2000)
+        app.sharedText.value=SpotifyLinks.findLink(text) ?: text.take(200)
     }
-    activity.onCreate(null)
-    val root=checkNotNull(activity.content){"Original MainActivity did not install content"}
-    note("Original MainActivity.onCreate installed content")
+    note("Direct Windows host initialized")
     val owner=object:ViewModelStoreOwner,HasDefaultViewModelProviderFactory {
         override val viewModelStore=ViewModelStore()
         override val defaultViewModelProviderFactory=viewModelFactory {
@@ -97,17 +96,17 @@ fun main(args:Array<String>) {
             }) {
                 DisposableEffect(window) {
                     val listener=object:WindowAdapter(){
-                        override fun windowActivated(e:WindowEvent){activity.onResume()}
+                        override fun windowActivated(e:WindowEvent){app.connectivity.recheck()}
                     }
                     window.addWindowListener(listener)
-                    activity.onResume()
+                    app.connectivity.recheck()
                     onDispose{window.removeWindowListener(listener)}
                 }
-                CompositionLocalProvider(LocalContext provides activity,LocalViewModelStoreOwner provides owner,LocalDesktopBackStack provides back) {
+                CompositionLocalProvider(LocalContext provides app,LocalViewModelStoreOwner provides owner,LocalDesktopBackStack provides back) {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                         val orientation=if(maxWidth>maxHeight)Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
                         CompositionLocalProvider(LocalConfiguration provides Configuration(orientation)) {
-                            root()
+                            GroovioTheme { GroovioApp() }
                             if(postUpdate){
                                 val vm:PlayerViewModel=viewModel()
                                 LaunchedEffect(Unit){
@@ -125,7 +124,7 @@ fun main(args:Array<String>) {
                                             vm.state.first { s->if(s.error!=null)error(s.error!!);s.connected }
                                             delay(1200)
                                             check(window.isShowing){"Original Compose window is not showing"}
-                                            note("Original interface composed; original playback service connected")
+                                            note("Original interface composed; direct Windows playback connected")
                                             val file=File(smokeRoot!!,"smoke.wav")
                                             val bytes=ByteArray(16000*2*12)
                                             javax.sound.sampled.AudioInputStream(bytes.inputStream(),javax.sound.sampled.AudioFormat(16000f,16,1,true,false),bytes.size/2L).use{
@@ -138,7 +137,7 @@ fun main(args:Array<String>) {
                                             vm.togglePlay()
                                             vm.state.first { !it.isPlaying }
                                             check(uncaught.get()==null){"Unhandled exception during original UI startup"}
-                                            note("PASS: original MainActivity, original Compose root, original PlayerViewModel and service, local VLC playback and pause")
+                                            note("PASS: direct Windows host, original Compose root, native playback coordinator, local VLC playback and pause")
                                             runCatching {
                                                 val point=window.locationOnScreen
                                                 val capture=java.awt.Robot().createScreenCapture(java.awt.Rectangle(point.x,point.y,window.width,window.height))
@@ -158,7 +157,6 @@ fun main(args:Array<String>) {
         responsiveness.close()
         val clear=Runnable{owner.viewModelStore.clear()}
         if(SwingUtilities.isEventDispatchThread())clear.run()else SwingUtilities.invokeAndWait(clear)
-        androidx.media3.session.MediaController.closeFor(app)
         runBlocking { withTimeoutOrNull(5000) { app.appScope.coroutineContext[Job]?.children?.toList()?.joinAll() } }
         app.appScope.cancel()
         app.close()

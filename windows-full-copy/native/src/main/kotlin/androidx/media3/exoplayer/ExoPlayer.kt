@@ -9,6 +9,7 @@ import androidx.media3.common.Player.Companion.STATE_ENDED
 import androidx.media3.datasource.*
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.groovio.windowsfull.AsyncWindowsAudioEngine
+import com.groovio.windowsfull.ResolvedRecording
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import kotlinx.coroutines.*
 import java.io.File
@@ -19,7 +20,7 @@ import javax.swing.Timer
  * All queue mutations and listener callbacks are on the Swing/Compose event thread.
  * Resolver work is off that thread. A superseded request cannot start audio.
  */
-class ExoPlayer private constructor(private val context:Context,private val source:DefaultMediaSourceFactory,
+class ExoPlayer private constructor(private val context:Context,private val resolveRecording:(String)->ResolvedRecording,
     private val dummyOutput:Boolean):Player {
     class Builder(private val context:Context) {
         private var source=DefaultMediaSourceFactory(DefaultHttpDataSource.Factory())
@@ -28,7 +29,11 @@ class ExoPlayer private constructor(private val context:Context,private val sour
         fun setAudioAttributes(v:AudioAttributes,handleFocus:Boolean)=this
         fun setHandleAudioBecomingNoisy(v:Boolean)=this
         internal fun testAudioOutput()=apply{dummy=true}
-        fun build()=ExoPlayer(context,source,dummy)
+        fun build()=ExoPlayer(context,{ uri -> val spec=source.resolve(DataSpec(android.net.Uri.parse(uri)));ResolvedRecording(spec.uri.toString(),spec.httpRequestHeaders) },dummy)
+    }
+    companion object {
+        fun direct(context:Context,resolve:(String)->ResolvedRecording):ExoPlayer =
+            ExoPlayer(context,resolve,System.getProperty("groovio.smokeAudio")=="true")
     }
     private val items=mutableListOf<MediaItem>()
     private var index=-1
@@ -182,19 +187,20 @@ class ExoPlayer private constructor(private val context:Context,private val sour
         resolving=scope.launch {
             try {
                 val uri=item.localConfiguration?.uri ?: error("Recording has no URI")
-                val spec=withContext(Dispatchers.IO){source.resolve(DataSpec(uri))}
+                val recording=withContext(Dispatchers.IO){resolveRecording(uri.toString())}
+                val resolvedUri=android.net.Uri.parse(recording.location)
                 if(request!=revision || !wants || released){if(request==revision)setState(STATE_IDLE);return@launch}
                 val video=C.TRACK_TYPE_AUDIO in trackSelectionParameters.disabled
                 val canvas=if(video)checkNotNull(videoCanvas?.takeIf{it.isDisplayable}){"Video surface unavailable"}else null
                 val next=AsyncWindowsAudioEngine(audioWorker,dummyOutput,canvas)
                 engine=next
-                val local=when(spec.uri.scheme){
-                    "file"->File(java.net.URI(spec.uri.toString()))
-                    "content"->context.contentResolver.readableFile(spec.uri) ?: error("Local music grant is unavailable")
+                val local=when(resolvedUri.scheme){
+                    "file"->File(java.net.URI(resolvedUri.toString()))
+                    "content"->context.contentResolver.readableFile(resolvedUri) ?: error("Local music grant is unavailable")
                     else->null
                 }
                 if(local!=null)next.openFile(local,normalisation)
-                else next.openStream(spec.uri.toString(),normalisation,spec.httpRequestHeaders)
+                else next.openStream(recording.location,normalisation,recording.headers)
                 effectBands?.let{next.equalizer(true,it)}
                 seekPending=pendingPosition>0
                 next.gain((volume*100).toInt());next.speed(rate)

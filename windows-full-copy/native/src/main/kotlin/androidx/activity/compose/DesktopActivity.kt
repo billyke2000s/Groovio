@@ -1,11 +1,9 @@
 package androidx.activity.compose
 
-import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 
-fun ComponentActivity.setContent(content:@Composable ()->Unit){this.content=content}
 class BackStack {
     private val handlers=linkedMapOf<Any,()->Unit>()
     internal fun add(key:Any,handler:()->Unit){handlers[key]=handler}

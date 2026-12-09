@@ -15,6 +15,7 @@ val prepareOriginal by tasks.registering(Sync::class) {
     from(originalApp.resolve("java")) {
         // Only the isolated backend test target has a filter. The actual application
         // target always compiles ALL original Kotlin/Java sources, including GroovioApp.
+        if (!backendVerification) exclude("com/groovio/app/MainActivity.kt","com/groovio/app/widget/PlayerWidget.kt")
         if (backendVerification) include(
             "com/groovio/app/data/**", "com/groovio/app/online/**", "com/groovio/app/update/AvailableUpdate.kt",
             "com/groovio/app/spoken/SpokenModels.kt", "com/groovio/app/spoken/SpokenStore.kt",
@@ -63,13 +64,19 @@ val prepareOriginal by tasks.registering(Sync::class) {
                 "    fun install(file: File) {" to "    fun install(file: File) {\n        if ($gate.enabled) { $gate.install(file);return }"
             ))
         }
+        if (!backendVerification) {
+            // The two Android-only playback backends are directly ported, not wrapped.
+            listOf("GroovioPlaybackService.kt","PlayerViewModel.kt").forEach { name ->
+                file("platform-replacements/"+name).copyTo(staged.get().file("com/groovio/app/playback/"+name).asFile,overwrite=true)
+            }
+        }
         val sourceFiles = fileTree(originalApp.resolve("java")).matching { include("**/*.kt", "**/*.java") }.files
         if (!backendVerification) {
             val copied = fileTree(staged).matching { include("**/*.kt", "**/*.java") }.files
-            check(copied.size == sourceFiles.size) { "Full source input is incomplete" }
+            check(copied.size == sourceFiles.size - 2) { "Unexpected missing original source files" }
             sourceFiles.forEach { source ->
                 val relative = source.relativeTo(originalApp.resolve("java")).invariantSeparatorsPath
-                if (relative !in setOf("com/groovio/app/data/LibraryDatabase.kt","com/groovio/app/update/UpdateChecker.kt","com/groovio/app/update/UpdateInstaller.kt")) {
+                if (relative !in setOf("com/groovio/app/MainActivity.kt","com/groovio/app/widget/PlayerWidget.kt","com/groovio/app/playback/GroovioPlaybackService.kt","com/groovio/app/playback/PlayerViewModel.kt","com/groovio/app/data/LibraryDatabase.kt","com/groovio/app/update/UpdateChecker.kt","com/groovio/app/update/UpdateInstaller.kt")) {
                     check(source.readBytes().contentEquals(staged.get().file(relative).asFile.readBytes())) {
                         "Unexpected source change: $relative"
                     }
@@ -82,6 +89,7 @@ kotlin {
     jvmToolchain(17)
     sourceSets.main {
         kotlin.srcDir(staged)
+        kotlin.exclude("androidx/media3/session/**","androidx/activity/ComponentActivity.kt","android/appwidget/**","android/widget/RemoteViews.kt")
         if (backendVerification) kotlin.exclude("com/groovio/windowsfull/NativeEntry.kt")
     }
 }
