@@ -38,6 +38,10 @@ fun main(args:Array<String>) {
     lateinit var vm:PlayerViewModel
     lateinit var home:HomeViewModel
     SwingUtilities.invokeAndWait { vm=PlayerViewModel(application);home=HomeViewModel(application);if(!smoke)home.loadDiscover() }
+    if(smoke) runBlocking {
+        // Isolated smoke profile only: seed a saved track to prove React reads the actual native library.
+        application.library.setFavourite(TrackEntity("react-smoke-fixture","Groovio integration test track","Groovio test",null),true)
+    }
     val api=ReactApi(application,vm,home)
     val server=HttpServer.create(InetSocketAddress("127.0.0.1",0),32)
     server.executor=Executors.newFixedThreadPool(6)
@@ -90,6 +94,22 @@ private class ReactApi(val app:GroovioApplication,val vm:PlayerViewModel,val hom
     private val lengths=ConcurrentHashMap<String,Long>()
     private val albums=ConcurrentHashMap<String,OnlineAlbum>()
     private val prefs=app.getSharedPreferences("react_volume",0)
+    private val lastDiscoverRequest=java.util.concurrent.atomic.AtomicLong(0)
+    private suspend fun homeTracks(q:Map<String,String>):JSONObject {
+        val history=app.library.onRepeat().first()
+        val recent=app.library.recent().first()
+        val favourites=app.library.favourites.first()
+        val discovered=home.discover.value.flatMap{it.tracks}.distinctBy{it.id}
+        val now=System.currentTimeMillis()
+        val last=lastDiscoverRequest.get()
+        if(discovered.isEmpty() && !app.settings.offlineOnly.value && now-last>30000 && lastDiscoverRequest.compareAndSet(last,now)) {
+            ui{home.loadDiscover()}
+        }
+        val personal=(history+recent+favourites).distinctBy{it.mediaId}.map{track(it)}
+        val known=(history+recent+favourites).map{it.mediaId}.toSet()
+        val online=discovered.filter{"yt:${it.id}" !in known}.map{track(TrackMapping.fromOnline(it),it.durationMs)}
+        return page(personal+online,q)
+    }
     private fun id(value:String)=Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray())
     private fun json(vararg pairs:Pair<String,Any?>)=JSONObject().apply{pairs.forEach{(k,v)->put(k,v?:JSONObject.NULL)}}
     private fun array(values:Collection<Any?>)=JSONArray(values)
@@ -98,7 +118,7 @@ private class ReactApi(val app:GroovioApplication,val vm:PlayerViewModel,val hom
         val limit=q["limit"]?.toIntOrNull()?.coerceIn(1,50)?:50
         return json("items" to array(items.drop(offset).take(limit)),"total" to items.size,"offset" to offset,"limit" to limit,"next" to JSONObject.NULL,"previous" to JSONObject.NULL)
     }
-    private fun images(url:String?)=if(url?.startsWith("https://")==true)array(listOf(json("url" to url,"width" to 300,"height" to 300)))else JSONArray()
+    private fun images(url:String?)=array(listOf(json("url" to (url?.takeIf{it.startsWith("https://")}?: "/groovio-mark.svg"),"width" to 300,"height" to 300)))
     private fun artist(name:String?)=json("id" to id(name.orEmpty()),"name" to name.orEmpty(),"type" to "artist","uri" to "spotify:artist:${id(name.orEmpty())}","images" to JSONArray(),"external_urls" to JSONObject())
     private fun track(t:TrackEntity,duration:Long?=null):JSONObject{
         val key=id(t.mediaId);tracks[key]=t
@@ -134,7 +154,7 @@ private class ReactApi(val app:GroovioApplication,val vm:PlayerViewModel,val hom
             path=="/me/player/queue" -> json("currently_playing" to ui{vm.currentTrack()}?.let{track(it)},"queue" to array(vm.state.value.upcomingIndices.mapNotNull{ui{vm.trackAt(it)}}.map{track(it)}))
             path=="/me/playlists" -> page(app.library.playlists.first().map(::playlist),q)
             path=="/me/tracks" -> page(app.library.favourites.first().map{json("track" to track(it),"added_at" to "1970-01-01T00:00:00Z")},q)
-            path=="/me/top/tracks" -> page(app.library.onRepeat().first().map{track(it)},q)
+            path=="/me/top/tracks" -> homeTracks(q)
             path=="/me/player/recently-played" -> page(app.library.recent().first().map{json("track" to track(it),"context" to JSONObject.NULL)},q)
             path=="/me/library/contains" -> {val liked=app.library.favourites.first().mapTo(HashSet()){id(it.mediaId)};val pl=app.library.playlists.first().mapTo(HashSet()){it.id.toString()};array(q["uris"].orEmpty().split(',').filter{it.isNotBlank()}.map{if(it.startsWith("spotify:track:"))it.substringAfter("spotify:track:") in liked else if(it.startsWith("spotify:playlist:"))it.substringAfter("spotify:playlist:") in pl else false})}
             path=="/search" -> {

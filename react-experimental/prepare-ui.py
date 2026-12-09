@@ -104,3 +104,65 @@ s=spotify.read_text(encoding="utf-8").replace("'Spotify Web Player'","'Groovio E
 spotify.write_text(s,encoding="utf-8")
 print("Verified exact uploaded tree:",actual)
 print("Palette changed:",len(changed),"original source files; no Compose UI replacement.")
+
+
+# Reuse Groovio's actual Android record mark rather than the reference client's Spotify mark.
+mark = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="#FF7A45"/><circle cx="32" cy="32" r="21" fill="none" stroke="#1A0E08" stroke-width="2"/><circle cx="32" cy="32" r="13" fill="none" stroke="#1A0E08" stroke-width="2"/><path fill="#1A0E08" d="M28 25L39 32L28 39Z"/></svg>'''
+(root/"public/groovio-mark.svg").write_text(mark,encoding="utf-8")
+(root/"src/logo.svg").write_text(mark,encoding="utf-8")
+nav=root/"src/components/Layout/components/Navbar/HistoryNavigation.tsx"
+s=nav.read_text(encoding="utf-8")
+assert "import { FaSpotify } from 'react-icons/fa6';" in s
+s=s.replace("import { FaSpotify } from 'react-icons/fa6';","")
+s=s.replace("<FaSpotify size={25} fill='white' />","<img src='/groovio-mark.svg' width={25} height={25} alt='Groovio' />")
+s=s.replace("window.open('https://github.com/francoborrelli/portfolio', '_blank');","window.location.assign('/');")
+s=s.replace("text={t('Source code')}","text={t('Home')}")
+nav.write_text(s,encoding="utf-8")
+header=root/"src/components/Layout/components/Navbar/Header.tsx"
+s=header.read_text(encoding="utf-8").replace("https://github.com/francoborrelli/spotify-react-web-client","https://github.com/billyke2000s/Groovio")
+header.write_text(s,encoding="utf-8")
+s=html.read_text(encoding="utf-8")
+s=re.sub(r'(<link\b[^>]*?href=["\x27])[^"\x27]*favicon[^"\x27]*(["\x27])',r'\g<1>/groovio-mark.svg\2',s)
+html.write_text(s,encoding="utf-8")
+
+# The original Home only requested listening history once, which is empty on a
+# new profile. Reuse its actual card component and poll while native discovery loads.
+home=root/"src/pages/Home/index.tsx"
+s=home.read_text(encoding="utf-8")
+s=s.replace("const user = useAppSelector((state) => !!state.auth.user);","const user = useAppSelector((state) => !!state.auth.user);\n  const hasTracks = useAppSelector((state) => state.home.topTracks.length > 0);")
+s=s.replace("  return <HomePageContainer", """  useEffect(() => {
+    if (!user || hasTracks) return;
+    const interval = window.setInterval(() => {
+      dispatch(homeActions.fetchTopTracks());
+    }, 5000);
+    return () => window.clearInterval(interval);
+  }, [user, hasTracks, dispatch]);
+
+  return <HomePageContainer""")
+home.write_text(s,encoding="utf-8")
+section=root/"src/pages/Home/container/sections/AllMusicSection.tsx"
+s=section.read_text(encoding="utf-8").replace("import { useAppSelector } from '../../../../store/store';","import { useAppDispatch, useAppSelector } from '../../../../store/store';\nimport { homeActions } from '../../../../store/slices/home';")
+s=s.replace("  const hasTopTracks = !!topTracks?.length;","  const dispatch = useAppDispatch();\n  const hasTopTracks = !!topTracks?.length;")
+s=s.replace("      {user && hasTopTracks ? (","""      {!hasTopTracks ? (
+        <Col span={24}>
+          <div className='home' role='status' style={{padding: '24px'}}>
+            <h2>Discover music</h2>
+            <p>Loading songs from Groovio. If no songs appear, check your connection or use Search to find music.</p>
+            <button onClick={() => dispatch(homeActions.fetchTopTracks())} style={{color:'#0F1115', background:'#FF7A45', padding:'8px 16px', borderRadius:20}}>Retry</button>
+          </div>
+        </Col>
+      ) : null}
+      {user && hasTopTracks ? (""")
+section.write_text(s,encoding="utf-8")
+card=root/"src/pages/Home/components/topTracks/horizontalCard.tsx"
+s=card.read_text(encoding="utf-8")
+s=s.replace("{isMobile ? (\n              <p>{item.name}</p>","{isMobile || item.album.id.startsWith('unknown-') ? (\n              <p onClick={onClick} style={{cursor:'pointer'}}>{item.name}</p>")
+card.write_text(s,encoding="utf-8")
+container=root/"src/pages/Home/container/index.tsx"
+s=container.read_text(encoding="utf-8").replace("rgb(66, 32, 35)","rgb(70, 40, 30)").replace("rgb(18, 18, 18)","rgb(15, 17, 21)")
+container.write_text(s,encoding="utf-8")
+# A null native playback state must show Play, never Pause.
+for p in (root/"src").rglob("*.tsx"):
+    s=p.read_text(encoding="utf-8")
+    new=s.replace("!state.spotify.state?.paused","state.spotify.state?.paused === false")
+    if s!=new:p.write_text(new,encoding="utf-8")

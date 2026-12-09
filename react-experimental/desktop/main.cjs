@@ -41,6 +41,7 @@ app.whenReady().then(async()=>{
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',(event,url)=>{if(new URL(url).origin!==origin)event.preventDefault();});
   await win.loadURL(origin);
+  win.setMenuBarVisibility(false);
   if(smoke){
     const deadline=Date.now()+30000;
     let result;
@@ -51,12 +52,14 @@ app.whenReady().then(async()=>{
         content:!!document.querySelector('.Main-section'),
         footer:!!document.querySelector('footer'),
         color:getComputedStyle(document.body).backgroundColor,
-        root:document.querySelector('#root')?.childElementCount
+        root:document.querySelector('#root')?.childElementCount,
+        brand:!!document.querySelector('img[alt="Groovio"][src="/groovio-mark.svg"]'),
+        nativeTrack:[...document.querySelectorAll('.home-top-tracks p')].some(p=>p.textContent==='Groovio integration test track')
       })`);
-      if(result.layout&&result.navigation&&result.content&&result.footer&&result.color==='rgb(15, 17, 21)')break;
+      if(result.layout&&result.navigation&&result.content&&result.footer&&result.brand&&result.nativeTrack&&result.color==='rgb(15, 17, 21)')break;
       await new Promise(r=>setTimeout(r,250));
     }
-    if(!result?.layout||!result?.navigation||!result?.content||!result?.footer||result.color!=='rgb(15, 17, 21)')throw new Error('Original React UI not rendered: '+JSON.stringify(result));
+    if(!result?.layout||!result?.navigation||!result?.content||!result?.footer||!result?.brand||!result?.nativeTrack||result.color!=='rgb(15, 17, 21)')throw new Error('Original React UI not rendered: '+JSON.stringify(result));
     fs.writeFileSync(path.join(app.getPath('userData'),'react-smoke.json'),JSON.stringify(result,null,2));
     const image=await win.webContents.capturePage();
     fs.writeFileSync(path.join(app.getPath('userData'),'react-smoke.png'),image.toPNG());
