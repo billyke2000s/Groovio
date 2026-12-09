@@ -40,6 +40,11 @@ import kotlinx.coroutines.cancel
 
 /** Native Windows entry point invoking the original Compose root directly. */
 fun main(args:Array<String>) {
+    if (args.firstOrNull()=="--write-wizard-images") {
+        require(args.size==2)
+        com.groovio.desktop.WindowsBrand.writeWizardImages(File(args[1]))
+        return
+    }
     if (args.firstOrNull()=="--write-windows-icon") {
         require(args.size==2)
         com.groovio.desktop.WindowsBrand.writeIco(File(args[1]))

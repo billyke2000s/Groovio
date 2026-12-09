@@ -28,6 +28,12 @@ UninstallDisplayIcon={code:ImageDir}\Groovio.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+#ifdef WizardLarge
+WizardImageFile={#WizardLarge}
+#endif
+#ifdef WizardSmall
+WizardSmallImageFile={#WizardSmall}
+#endif
 AlwaysRestart=no
 RestartIfNeededByRun=no
 CloseApplications=no

@@ -107,6 +107,12 @@ jobs:
           java -cp "$inputDir/*" com.groovio.windowsfull.NativeEntryKt --write-windows-icon $iconPath
           if ($LASTEXITCODE -ne 0) { throw 'Original Windows icon generation failed' }
           $icon = (Resolve-Path $iconPath).Path
+          $wizardDir = Join-Path $PWD 'windows-full-copy/native/build/wizard-art'
+          java -cp "$inputDir/*" com.groovio.windowsfull.NativeEntryKt --write-wizard-images $wizardDir
+          if ($LASTEXITCODE -ne 0) { throw 'Installer wizard artwork generation failed' }
+          foreach ($file in @('wizard-large.bmp','wizard-small.bmp')) {
+            if (!(Test-Path (Join-Path $wizardDir $file))) { throw "Missing installer artwork: $file" }
+          }
           $iconBytes = [System.IO.File]::ReadAllBytes($icon)
           if ($iconBytes.Length -lt 102 -or [BitConverter]::ToUInt16($iconBytes,4) -ne 6) { throw 'Expected original six-resolution Windows icon' }
           $mainJar = @(Get-ChildItem $inputDir -Filter 'groovio-original-native*.jar')
@@ -141,7 +147,9 @@ jobs:
           $out = (New-Item -ItemType Directory -Force 'native-out').FullName
           $iss = (Get-Content desktop/windows-installer/Groovio.iss -Raw).Replace('875B9D9B-1B25-4AA6-9B6A-6433FC9DA3BC','ED4F76E7-B218-4B15-B752-BB0D32F51918').Replace('AppName=Groovio','AppName=Groovio Native').Replace('DefaultDirName={localappdata}\Groovio\Installed','DefaultDirName={localappdata}\Groovio\NativeInstalled').Replace('DefaultGroupName=Groovio','DefaultGroupName=Groovio Native').Replace('{userprograms}\Groovio','{userprograms}\Groovio Native').Replace('{userdesktop}\Groovio','{userdesktop}\Groovio Native')
           Set-Content native-installer.iss $iss
-          & $iscc "/DAppVersion=0.1.$env:GITHUB_RUN_NUMBER" "/DImageSource=$image" "/DAppIcon=$icon" "/O$out" native-installer.iss
+          $wizardLarge = (Resolve-Path 'windows-full-copy/native/build/wizard-art/wizard-large.bmp').Path
+          $wizardSmall = (Resolve-Path 'windows-full-copy/native/build/wizard-art/wizard-small.bmp').Path
+          & $iscc "/DAppVersion=0.1.$env:GITHUB_RUN_NUMBER" "/DImageSource=$image" "/DAppIcon=$icon" "/DWizardLarge=$wizardLarge" "/DWizardSmall=$wizardSmall" "/O$out" native-installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Rename-Item "$out/Groovio-Windows-x64-Setup.exe" 'Groovio-Native-Windows-x64-Setup.exe'
           Compress-Archive -Path native-package/Groovio -DestinationPath "$out/Groovio-Native-Windows-x64-update.zip"
@@ -172,7 +180,9 @@ jobs:
         if: always()
         with:
           name: original-native-startup-diagnostics
-          path: native-diagnostics/
+          path: |
+            native-diagnostics/
+            windows-full-copy/native/build/wizard-art/*.bmp
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v6
         if: always()

@@ -23,6 +23,35 @@ internal object WindowsBrand {
         } finally { g.dispose() }
         return img
     }
+    /** Artwork displayed INSIDE Inno Setup, distinct from its executable icon. */
+    fun writeWizardImages(directory: File) {
+        directory.mkdirs()
+        fun bitmap(name: String, width: Int, height: Int, large: Boolean) {
+            val canvas = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
+            val g = canvas.createGraphics()
+            try {
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+                g.color = if (large) Color(18,18,21) else Color.WHITE
+                g.fillRect(0, 0, width, height)
+                val side = if (large) 156 else 88
+                val x = (width - side) / 2
+                val y = if (large) (height - side) / 2 - 34 else (height - side) / 2
+                g.drawImage(image(side), x, y, null)
+                if (large) {
+                    g.color = Color(245,245,247)
+                    g.font = Font("SansSerif", Font.BOLD, 38)
+                    val title = "Groovio"
+                    g.drawString(title, (width - g.fontMetrics.stringWidth(title))/2, y + side + 64)
+                }
+            } finally { g.dispose() }
+            check(ImageIO.write(canvas, "bmp", File(directory,name))) { "BMP encoder unavailable" }
+        }
+        bitmap("wizard-large.bmp",328,628,true)
+        bitmap("wizard-small.bmp",110,110,false)
+    }
+
     fun writeIco(file: File) {
         val sizes=listOf(16,32,48,64,128,256)
         val images=sizes.map { size -> ByteArrayOutputStream().also { ImageIO.write(image(size),"png",it) }.toByteArray() }
