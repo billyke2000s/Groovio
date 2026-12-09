@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -181,15 +182,11 @@ fun HomeScreen(
         }
         if (visibleJump.isNotEmpty()) {
             item { Shelf("Jump back in") }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(visibleJump, key = { it.id }) { collection ->
-                        SquareCard(collection.title, collection.kind, collection.artworkUri, false, cardWidth = cardWidth,
-                            onLongClick = { onPlaylistLongPress(collection, "jump") },
-                            artworkUris = if (collection.artworkUri == null) collection.tracks.mapNotNull { it.artworkUri }.distinct().take(4) else emptyList()) {
-                            onOpenCollection(collection)
-                        }
-                    }
+            responsiveShelf("jump",visibleJump,desktop,columns,{it.id}) { _,collection ->
+                SquareCard(collection.title, collection.kind, collection.artworkUri, false, cardWidth = cardWidth,
+                    onLongClick = { onPlaylistLongPress(collection, "jump") },
+                    artworkUris = if (collection.artworkUri == null) collection.tracks.mapNotNull { it.artworkUri }.distinct().take(4) else emptyList()) {
+                    onOpenCollection(collection)
                 }
             }
         }
@@ -197,46 +194,33 @@ fun HomeScreen(
             personalMixes.filter {
                 HomeCardPolicy.visible(hiddenHomeCards, "mixes", "mix:${it.id}")
             }.groupBy { if(desktop) "Made for you" else when { it.title.startsWith("Daily Mix") -> "Made for you"; it.title == "Discovery mix" -> "Discover more"; else -> "Your top mixes" } }.forEach { (title, mixes) ->
-            item { Shelf(title) }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(mixes, key = { it.id }) { mix ->
-                        Column {
-                            val collection = com.groovio.app.data.RecentCollection(
-                                "mix:${mix.id}", mix.title, "Mix", mix.tracks.firstOrNull()?.thumbnailUrl,
-                                mix.tracks.map(::onlineTrackEntity))
-                            SquareCard(mix.title, mix.reason, mix.tracks.firstOrNull()?.thumbnailUrl, false, cardWidth = cardWidth,
-                                onLongClick = { onPlaylistLongPress(collection, "mixes") },
-                                artworkUris = mix.tracks.mapNotNull { it.thumbnailUrl }.distinct().take(4)) { onOpenMix(mix) }
-                            androidx.compose.material3.TextButton(onClick = { onSaveMix(mix) }) { Text("Save playlist") }
-                        }
+                item { Shelf(title) }
+                responsiveShelf("mix-"+title,mixes,desktop,columns,{it.id}) { _,mix ->
+                    Column(Modifier.width(cardWidth)) {
+                        val collection = com.groovio.app.data.RecentCollection(
+                            "mix:${mix.id}", mix.title, "Mix", mix.tracks.firstOrNull()?.thumbnailUrl,
+                            mix.tracks.map(::onlineTrackEntity))
+                        SquareCard(mix.title, mix.reason, mix.tracks.firstOrNull()?.thumbnailUrl, false, cardWidth = cardWidth,
+                            onLongClick = { onPlaylistLongPress(collection, "mixes") },
+                            artworkUris = mix.tracks.mapNotNull { it.thumbnailUrl }.distinct().take(4)) { onOpenMix(mix) }
+                        androidx.compose.material3.TextButton(onClick = { onSaveMix(mix) }) { Text("Save playlist") }
                     }
                 }
             }
-        }
         }
         mixNotice?.let { item { Text(it, color = GroovioColors.Accent, modifier = Modifier.padding(16.dp)) } }
         if (mix != null && personalMixes.isEmpty()) {
             item { Shelf("Made from your favourites") }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(mix.tracks, key = { _, t -> t.id }) { i, t ->
-                        SquareCard(t.title, t.artist, t.thumbnailUrl, currentMediaId == "yt:${t.id}", cardWidth = cardWidth,
-                            onLongClick = { onMore(onlineTrackEntity(t)) }) { onPlayRelated(mix.tracks, i) }
-                    }
-                }
+            responsiveShelf("favourite-mix",mix.tracks,desktop,columns,{it.id}) { i,t ->
+                SquareCard(t.title, t.artist, t.thumbnailUrl, currentMediaId == "yt:${t.id}", cardWidth = cardWidth,
+                    onLongClick = { onMore(onlineTrackEntity(t)) }) { onPlayRelated(mix.tracks, i) }
             }
         }
         if (related != null) {
             item { Shelf("More like ${related.seedTitle}") }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(related.tracks, key = { _, t -> "rel" + t.id }) { i, t ->
-                        SquareCard(t.title, t.artist, t.thumbnailUrl, currentMediaId == "yt:${t.id}", cardWidth = cardWidth,
-                            onLongClick = { onMore(onlineTrackEntity(t)) }) { onPlayRelated(related.tracks, i) }
-                    }
-                }
+            responsiveShelf("related",related.tracks,desktop,columns,{it.id}) { i,t ->
+                SquareCard(t.title, t.artist, t.thumbnailUrl, currentMediaId == "yt:${t.id}", cardWidth = cardWidth,
+                    onLongClick = { onMore(onlineTrackEntity(t)) }) { onPlayRelated(related.tracks, i) }
             }
         }
         val visiblePlaylists = playlists.filter {
@@ -244,33 +228,23 @@ fun HomeScreen(
         }
         if (visiblePlaylists.isNotEmpty()) {
             item { Shelf("Your playlists") }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(visiblePlaylists, key = { it.id }) { p ->
-                        val collection = com.groovio.app.data.RecentCollection(
-                            "playlist:${p.id}", p.name, "Playlist", p.artworkUri, emptyList(), playlistId = p.id)
-                        SquareCard(p.name, "${p.trackCount} songs", p.artworkUri, false, Icons.AutoMirrored.Filled.QueueMusic, cardWidth = cardWidth,
-                            onLongClick = { onPlaylistLongPress(collection, "playlists") }) {
-                            onOpenPlaylist(p.id)
-                        }
-                    }
-                }
+            responsiveShelf("playlists",visiblePlaylists,desktop,columns,{it.id}) { _,p ->
+                val collection = com.groovio.app.data.RecentCollection(
+                    "playlist:${p.id}", p.name, "Playlist", p.artworkUri, emptyList(), playlistId = p.id)
+                SquareCard(p.name, "${p.trackCount} songs", p.artworkUri, false, Icons.AutoMirrored.Filled.QueueMusic, cardWidth = cardWidth,
+                    onLongClick = { onPlaylistLongPress(collection, "playlists") }) { onOpenPlaylist(p.id) }
             }
         }
-        discover.forEach { shelf ->
-            item(key = "dt-" + shelf.title) { Shelf(shelf.title) }
-            item(key = "dr-" + shelf.title) {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (shelf.albums.isNotEmpty()) {
-                        items(shelf.albums, key = { it.url }) { a -> AlbumCard(a, cardWidth = cardWidth) { onOpenAlbum(a) } }
-                    } else {
-                        itemsIndexed(shelf.tracks, key = { _, t -> t.id }) { i, t ->
-                            SquareCard(t.title, t.artist, t.thumbnailUrl, currentMediaId == "yt:${t.id}", cardWidth = cardWidth,
-                                onLongClick = { onMore(onlineTrackEntity(t)) }) { onPlayRelated(shelf.tracks, i) }
-                        }
-                    }
+        discover.forEachIndexed { shelfIndex,shelf ->
+            item(key = "dt-" + shelfIndex + shelf.title) { Shelf(shelf.title) }
+            if (shelf.albums.isNotEmpty()) {
+                responsiveShelf("album-"+shelfIndex,shelf.albums,desktop,columns,{it.url}) { _,a ->
+                    AlbumCard(a, cardWidth = cardWidth) { onOpenAlbum(a) }
+                }
+            } else {
+                responsiveShelf("discover-"+shelfIndex,shelf.tracks,desktop,columns,{it.id}) { i,t ->
+                    SquareCard(t.title, t.artist, t.thumbnailUrl, currentMediaId == "yt:${t.id}", cardWidth = cardWidth,
+                        onLongClick = { onMore(onlineTrackEntity(t)) }) { onPlayRelated(shelf.tracks, i) }
                 }
             }
         }
@@ -460,3 +434,30 @@ internal fun visibleCollectionsForHome(
 ): List<com.groovio.app.data.RecentCollection> =
     if (filter == "Music") collections.filterNot { it.kind == "Show" || it.kind == "Audiobook" }
     else collections
+
+/** Lazy rows of cards for wide windows, horizontal shelves for narrow windows.
+ * Indexes are preserved so selecting a song starts the original full collection.
+ */
+private fun <T> LazyListScope.responsiveShelf(
+    prefix:String, entries:List<T>, wide:Boolean, columns:Int,
+    id:(T)->Any, card:@Composable (Int,T)->Unit,
+) {
+    if(wide) {
+        entries.withIndex().toList().chunked(columns).forEachIndexed { rowIndex,row ->
+            item(key="$prefix-row-$rowIndex") {
+                Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),
+                    horizontalArrangement=Arrangement.spacedBy(16.dp)) {
+                    row.forEach { entry ->
+                        androidx.compose.runtime.key(entry.index,id(entry.value)) { card(entry.index,entry.value) }
+                    }
+                }
+            }
+        }
+    } else {
+        item(key="$prefix-shelf") {
+            LazyRow(contentPadding=PaddingValues(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                itemsIndexed(entries,key={index,entry->"$prefix-$index-${id(entry)}"}) { index,entry -> card(index,entry) }
+            }
+        }
+    }
+}
