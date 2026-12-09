@@ -71,6 +71,7 @@ fun main(args:Array<String>) {
             }
         }
     } finally {
+        androidx.media3.session.MediaController.closeFor(app)
         owner.viewModelStore.clear()
         app.appScope.cancel()
         app.close()
