@@ -31,6 +31,9 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 #ifdef WizardLarge
+; The original welcome/finish pages show the tall WiX artwork on the left.
+DisableWelcomePage=no
+WizardResizable=no
 WizardImageFile={#WizardLarge}
 #endif
 #ifdef WizardSmall
@@ -58,6 +61,9 @@ Filename: "{code:ImageDir}\Groovio.exe"; Description: "Open Groovio (close any o
 [Code]
 var
   ImageSuffix: String;
+#ifdef WizardLarge
+  LeftArtwork: TBitmapImage;
+#endif
 
 function InitializeSetup(): Boolean;
 begin
@@ -80,3 +86,43 @@ begin
   else
     Result := '';
 end;
+
+#ifdef WizardLarge
+procedure InitializeWizard();
+var
+  SideWidth, NotebookLeft, NotebookWidth, HeaderLeft, HeaderWidth: Integer;
+begin
+  { Inno only displays WizardImageFile on welcome and finished pages.
+    Reserve the same left-hand artwork area on all intermediate pages, too.
+    Widen the dialog instead of squeezing the existing task controls. }
+  SideWidth := WizardForm.WizardBitmapImage.Width;
+  NotebookLeft := WizardForm.InnerNotebook.Left;
+  NotebookWidth := WizardForm.InnerNotebook.Width;
+  HeaderLeft := WizardForm.MainPanel.Left;
+  HeaderWidth := WizardForm.MainPanel.Width;
+  WizardForm.ClientWidth := WizardForm.ClientWidth + SideWidth;
+
+  WizardForm.MainPanel.Left := HeaderLeft + SideWidth;
+  WizardForm.MainPanel.Width := HeaderWidth;
+  WizardForm.InnerNotebook.Left := NotebookLeft + SideWidth;
+  WizardForm.InnerNotebook.Width := NotebookWidth;
+
+  LeftArtwork := TBitmapImage.Create(WizardForm);
+  LeftArtwork.Parent := WizardForm.InnerPage;
+  LeftArtwork.Bitmap.Assign(WizardForm.WizardBitmapImage.Bitmap);
+  LeftArtwork.Left := 0;
+  LeftArtwork.Top := 0;
+  LeftArtwork.Width := SideWidth;
+  LeftArtwork.Height := WizardForm.InnerPage.ClientHeight;
+  LeftArtwork.Stretch := True;
+  LeftArtwork.Visible := True;
+
+  if (LeftArtwork.Width <= 0) or (LeftArtwork.Height <= 0) or
+     (WizardForm.InnerNotebook.Left < LeftArtwork.Width) or
+     (WizardForm.MainPanel.Left < LeftArtwork.Width) or
+     (LeftArtwork.Bitmap.Width <= 0) then
+    RaiseException('Installer left artwork could not be laid out');
+
+  Log('Original WiX left artwork restored on welcome, tasks, installation and completion pages');
+end;
+#endif

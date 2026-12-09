@@ -166,6 +166,7 @@ jobs:
             $process = Start-Process $setup -ArgumentList $params -PassThru
             if (!$process.WaitForExit(240000)) { $process.Kill(); throw 'Installer timed out' }
             if (!(Test-Path $log)) { throw 'Setup log missing' }
+            if (!(Select-String -Path $log -Pattern 'Original WiX left artwork restored' -Quiet)) { throw 'Left artwork layout was not initialized' }
             if ($process.ExitCode -ne 0) {
               Get-Content $log -Tail 100
               throw "Installer failed or requested a system restart: $($process.ExitCode)"
