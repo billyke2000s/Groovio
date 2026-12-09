@@ -9,6 +9,10 @@ import javax.imageio.ImageIO
 class Bitmap(val image:BufferedImage) {
     val width get()=image.width
     val height get()=image.height
+    internal val composeImage:androidx.compose.ui.graphics.ImageBitmap by lazy {
+        // Convert pixel data directly instead of compressing PNG and decoding it again.
+        androidx.compose.ui.graphics.toDesktopBitmap(image)
+    }
     fun encoded():ByteArray=ByteArrayOutputStream().use { ImageIO.write(image,"png",it);it.toByteArray() }
 }
 object BitmapFactory {

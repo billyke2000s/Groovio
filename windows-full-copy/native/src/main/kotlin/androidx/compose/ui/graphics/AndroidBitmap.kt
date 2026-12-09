@@ -2,7 +2,8 @@ package androidx.compose.ui.graphics
 import android.graphics.Bitmap
 import java.awt.image.BufferedImage
 
-fun Bitmap.asImageBitmap():ImageBitmap = org.jetbrains.skia.Image.makeFromEncoded(encoded()).toComposeImageBitmap()
+internal fun toDesktopBitmap(image:BufferedImage):ImageBitmap = image.toComposeImageBitmap()
+fun Bitmap.asImageBitmap():ImageBitmap = composeImage
 fun ImageBitmap.asAndroidBitmap():Bitmap {
     require(width.toLong()*height<=80_000_000)
     val pixels=IntArray(width*height)
