@@ -1,6 +1,8 @@
 package com.groovio.windowsfull
 
 import uk.co.caprica.vlcj.factory.MediaPlayerFactory
+import uk.co.caprica.vlcj.player.base.MediaPlayer
+import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
 import java.io.File
 import java.net.URI
 
@@ -17,6 +19,12 @@ internal class WindowsAudioEngine(dummyOutput:Boolean=false):AutoCloseable {
     private val player=factory.mediaPlayers().newMediaPlayer()
     private val eq=factory.equalizer().newEqualizer()
     private var closed=false
+    @Volatile var ended=false;private set
+    @Volatile var failed=false;private set
+    init { player.events().addMediaPlayerEventListener(object:MediaPlayerEventAdapter(){
+        override fun finished(mediaPlayer:MediaPlayer){ended=true}
+        override fun error(mediaPlayer:MediaPlayer){failed=true}
+    }) }
     data class Snapshot(val playing:Boolean,val positionMs:Long,val durationMs:Long?,val seekable:Boolean)
     @Synchronized fun openFile(file:File,normalise:Boolean=false) {
         check(!closed);require(file.isFile) {"Local recording is missing"}
@@ -30,6 +38,7 @@ internal class WindowsAudioEngine(dummyOutput:Boolean=false):AutoCloseable {
     }
     private fun open(source:String,normalise:Boolean) {
         player.controls().stop()
+        ended=false;failed=false
         val options=if(normalise) arrayOf(":no-video",":audio-filter=normvol") else arrayOf(":no-video")
         check(player.media().play(source,*options)) {"Audio engine rejected recording"}
     }

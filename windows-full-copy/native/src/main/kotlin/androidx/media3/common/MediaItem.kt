@@ -1,33 +1,36 @@
 package androidx.media3.common
 import android.net.Uri
 
-/**
- * Windows representation of the original Media3 queue records. Preserves identifiers and metadata
- * so TrackMapping and LibraryRepository need no changes. This is NOT a Media3 playback engine.
- */
-data class MediaMetadata(val title: CharSequence?,val artist: CharSequence?,val artworkUri: Uri?) {
-    class Builder {
-        private var title: CharSequence? = null
-        private var artist: CharSequence? = null
-        private var artwork: Uri? = null
-        fun setTitle(v: CharSequence?) = apply { title=v }
-        fun setArtist(v: CharSequence?) = apply { artist=v }
-        fun setArtworkUri(v: Uri?) = apply { artwork=v }
-        fun build() = MediaMetadata(title,artist,artwork)
+data class MediaMetadata(val title:CharSequence?=null,val artist:CharSequence?=null,val artworkUri:Uri?=null,
+    val albumArtist:CharSequence?=null,val artworkData:ByteArray?=null,val isBrowsable:Boolean?=null,val isPlayable:Boolean?=null,val mediaType:Int?=null) {
+    class Builder(private var value:MediaMetadata=MediaMetadata()) {
+        fun setTitle(v:CharSequence?)=apply{value=value.copy(title=v)}
+        fun setArtist(v:CharSequence?)=apply{value=value.copy(artist=v)}
+        fun setArtworkUri(v:Uri?)=apply{value=value.copy(artworkUri=v)}
+        fun setIsBrowsable(v:Boolean)=apply{value=value.copy(isBrowsable=v)}
+        fun setIsPlayable(v:Boolean)=apply{value=value.copy(isPlayable=v)}
+        fun setMediaType(v:Int)=apply{value=value.copy(mediaType=v)}
+        fun build()=value
     }
+    fun buildUpon()=Builder(this)
+    companion object { const val MEDIA_TYPE_FOLDER_MIXED=1;const val MEDIA_TYPE_PLAYLIST=2;const val MEDIA_TYPE_FOLDER_PLAYLISTS=3;const val MEDIA_TYPE_MUSIC=4 }
 }
-data class MediaItem(val mediaId: String,val localConfiguration: LocalConfiguration?,val mediaMetadata: MediaMetadata) {
-    data class LocalConfiguration(val uri: Uri)
+data class MediaItem(val mediaId:String,val localConfiguration:LocalConfiguration?,val mediaMetadata:MediaMetadata,
+    val requestMetadata:RequestMetadata=RequestMetadata()) {
+    data class LocalConfiguration(val uri:Uri)
+    data class RequestMetadata(val searchQuery:String?=null)
     class Builder {
         private var id=DEFAULT_MEDIA_ID
-        private var uri: Uri?=null
-        private var metadata=MediaMetadata.Builder().build()
-        fun setMediaId(v:String)=apply { id=v }
-        fun setUri(v:String?)=apply { uri=v?.let(Uri::parse) }
-        fun setUri(v:Uri?)=apply { uri=v }
-        fun setMediaMetadata(v:MediaMetadata)=apply { metadata=v }
-        fun build()=MediaItem(id,uri?.let(::LocalConfiguration),metadata)
+        private var uri:Uri?=null
+        private var metadata=MediaMetadata()
+        private var request=RequestMetadata()
+        fun setMediaId(v:String)=apply{id=v}
+        fun setUri(v:String?)=apply{uri=v?.let(Uri::parse)}
+        fun setUri(v:Uri?)=apply{uri=v}
+        fun setMediaMetadata(v:MediaMetadata)=apply{metadata=v}
+        fun setRequestMetadata(v:RequestMetadata)=apply{request=v}
+        fun build()=MediaItem(id,uri?.let(::LocalConfiguration),metadata,request)
     }
-    fun buildUpon()=Builder().setMediaId(mediaId).setUri(localConfiguration?.uri).setMediaMetadata(mediaMetadata)
-    companion object { const val DEFAULT_MEDIA_ID = "" }
+    fun buildUpon()=Builder().setMediaId(mediaId).setUri(localConfiguration?.uri).setMediaMetadata(mediaMetadata).setRequestMetadata(requestMetadata)
+    companion object { const val DEFAULT_MEDIA_ID="";fun fromUri(uri:Uri)=Builder().setUri(uri).build() }
 }

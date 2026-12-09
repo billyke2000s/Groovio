@@ -22,7 +22,8 @@ val prepareOriginal by tasks.registering(Sync::class) {
             "com/groovio/app/ui/home/HomeCardVisibility.kt", "com/groovio/app/ui/home/HomeCardPolicy.kt",
             "com/groovio/app/lyrics/**", "com/groovio/app/offline/AudioTransfer.kt", "com/groovio/app/offline/PublicMusicFolder.kt",
             "com/groovio/app/playback/RecoveryPolicy.kt", "com/groovio/app/playback/SleepTimer.kt",
-            "com/groovio/app/playback/SleepTimerController.kt", "com/groovio/app/playback/EqualizerPresets.kt"
+            "com/groovio/app/playback/SleepTimerController.kt", "com/groovio/app/playback/EqualizerPresets.kt",
+            "com/groovio/app/playback/QueueOrder.kt", "com/groovio/app/playback/AudioFormatLabel.kt", "com/groovio/app/playback/AutoBrowseTree.kt"
         )
     }
     into(staged)
