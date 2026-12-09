@@ -5,6 +5,7 @@ object C {
     const val TIME_UNSET=-9223372036854775807L
     const val USAGE_MEDIA=1
     const val AUDIO_CONTENT_TYPE_MUSIC=2
+    const val ENCODING_PCM_16BIT=2
     const val TRACK_TYPE_AUDIO=1
     const val TRACK_TYPE_VIDEO=2
 }
@@ -16,9 +17,6 @@ class PlaybackException(message:String,cause:Throwable?,val errorCode:Int):Excep
         const val ERROR_CODE_IO_BAD_HTTP_STATUS=2004
         const val ERROR_CODE_DECODING_FAILED=4003
     }
-}
-data class Format(val sampleMimeType:String?=null,val bitrate:Int=NO_VALUE,val averageBitrate:Int=NO_VALUE,val sampleRate:Int=NO_VALUE) {
-    companion object { const val NO_VALUE=-1 }
 }
 class Tracks(val groups:List<Group> = emptyList()) {
     class Group(val type:Int,private val formats:List<Format>,private val selected:Set<Int>) {
