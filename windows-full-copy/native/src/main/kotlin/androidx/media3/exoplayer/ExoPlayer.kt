@@ -32,8 +32,8 @@ class ExoPlayer private constructor(private val context:Context,private val reso
         fun build()=ExoPlayer(context,{ uri -> val spec=source.resolve(DataSpec(android.net.Uri.parse(uri)));ResolvedRecording(spec.uri.toString(),spec.httpRequestHeaders) },dummy)
     }
     companion object {
-        fun direct(context:Context,resolve:(String)->ResolvedRecording):ExoPlayer =
-            ExoPlayer(context,resolve,System.getProperty("groovio.smokeAudio")=="true")
+        fun direct(context:Context,dummyOutput:Boolean=System.getProperty("groovio.smokeAudio")=="true",resolve:(String)->ResolvedRecording):ExoPlayer =
+            ExoPlayer(context,resolve,dummyOutput)
     }
     private val items=mutableListOf<MediaItem>()
     private var index=-1

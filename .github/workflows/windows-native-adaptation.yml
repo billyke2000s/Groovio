@@ -107,6 +107,10 @@ jobs:
           $icon = (Resolve-Path 'windows-wrapper/groovio.ico').Path
           $mainJar = @(Get-ChildItem $inputDir -Filter 'groovio-original-native*.jar')
           if ($mainJar.Count -ne 1) { throw 'Native original application jar missing or ambiguous' }
+          $classes = jar tf $mainJar[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($classes -match '^androidx/media3/session/' -or $classes -match '^androidx/activity/ComponentActivity' -or $classes -match '^com/groovio/app/MainActivity') { throw 'Android activity or media session compatibility runtime leaked into direct build' }
+          if ($classes -notcontains 'com/groovio/app/playback/WindowsPlayback.class') { throw 'Direct Windows playback coordinator missing' }
           jpackage --type app-image --name Groovio --icon $icon --input $inputDir --main-jar $mainJar[0].Name --main-class com.groovio.windowsfull.NativeEntryKt --dest native-package --app-version "0.1.$env:GITHUB_RUN_NUMBER" --vendor Groovio --java-options "-Dkotlinx.coroutines.fast.service.loader=false" --add-modules java.se,jdk.unsupported,jdk.unsupported.desktop,jdk.crypto.ec,jdk.localedata,jdk.management,jdk.zipfs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Launch original UI and verify actual playback from packaged EXE

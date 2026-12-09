@@ -12,6 +12,8 @@ val backendVerification = providers.gradleProperty("backendVerification").isPres
 val originalApp = file("../../app/src/main")
 val staged = layout.buildDirectory.dir("original")
 val prepareOriginal by tasks.registering(Sync::class) {
+    inputs.dir("platform-replacements")
+    inputs.property("backendVerification",backendVerification)
     from(originalApp.resolve("java")) {
         // Only the isolated backend test target has a filter. The actual application
         // target always compiles ALL original Kotlin/Java sources, including GroovioApp.
