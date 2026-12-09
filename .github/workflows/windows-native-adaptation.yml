@@ -108,8 +108,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Original Windows icon generation failed' }
           $icon = (Resolve-Path $iconPath).Path
           $wizardDir = Join-Path $PWD 'windows-full-copy/native/build/wizard-art'
-          java -cp "$inputDir/*" com.groovio.windowsfull.NativeEntryKt --write-wizard-images $wizardDir
-          if ($LASTEXITCODE -ne 0) { throw 'Installer wizard artwork generation failed' }
+          & desktop/windows-installer/prepare-wix-artwork.ps1 -OutputDirectory $wizardDir
+          Copy-Item (Join-Path $wizardDir 'source') (Join-Path $inputDir 'WixUI-Artwork-Source') -Recurse
           foreach ($file in @('wizard-large.bmp','wizard-small.bmp')) {
             if (!(Test-Path (Join-Path $wizardDir $file))) { throw "Missing installer artwork: $file" }
           }
@@ -223,7 +223,7 @@ jobs:
           name: original-native-startup-diagnostics
           path: |
             native-diagnostics/
-            windows-full-copy/native/build/wizard-art/*.bmp
+            windows-full-copy/native/build/wizard-art/
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v6
         if: always()
