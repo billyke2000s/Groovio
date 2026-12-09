@@ -85,6 +85,7 @@ fun main(args:Array<String>) {
         }
     }
     val back=BackStack()
+    val responsiveness=UiResponsiveness(File(logRoot,if(smoke)"smoke-performance.log" else "performance.log"))
     try {
         application {
             DisposableEffect(Unit){
@@ -154,6 +155,7 @@ fun main(args:Array<String>) {
             }
         }
     } finally {
+        responsiveness.close()
         val clear=Runnable{owner.viewModelStore.clear()}
         if(SwingUtilities.isEventDispatchThread())clear.run()else SwingUtilities.invokeAndWait(clear)
         androidx.media3.session.MediaController.closeFor(app)

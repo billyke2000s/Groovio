@@ -8,7 +8,8 @@ import androidx.media3.common.Player.Companion.STATE_READY
 import androidx.media3.common.Player.Companion.STATE_ENDED
 import androidx.media3.datasource.*
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import com.groovio.windowsfull.WindowsAudioEngine
+import com.groovio.windowsfull.AsyncWindowsAudioEngine
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import kotlinx.coroutines.*
 import java.io.File
 import javax.swing.SwingUtilities
@@ -38,7 +39,11 @@ class ExoPlayer private constructor(private val context:Context,private val sour
     private var ready=false
     private var released=false
     private var revision=0L
-    private var engine:WindowsAudioEngine?=null
+    private val audioWorker=ScheduledThreadPoolExecutor(1){task->Thread(task,"groovio-vlc-output").apply{isDaemon=true}}.apply{
+        removeOnCancelPolicy=true
+        setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
+    }
+    private var engine:AsyncWindowsAudioEngine?=null
     private var resolving:Job?=null
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private val listeners=linkedSetOf<Player.Listener>()
@@ -80,7 +85,7 @@ class ExoPlayer private constructor(private val context:Context,private val sour
         get()=wants
         set(value){if(value)play() else pause()}
     override var volume:Float=1f
-        set(v){field=v.coerceIn(0f,1f);engine?.gain((field*100).toInt())}
+        set(v){val next=v.coerceIn(0f,1f);if(field!=next){field=next;engine?.gain((field*100).toInt())}}
     override var shuffleModeEnabled=false
         set(v){if(field!=v){field=v;reorder();emit(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)}}
     override var repeatMode=Player.REPEAT_MODE_OFF
@@ -181,7 +186,7 @@ class ExoPlayer private constructor(private val context:Context,private val sour
                 if(request!=revision || !wants || released){if(request==revision)setState(STATE_IDLE);return@launch}
                 val video=C.TRACK_TYPE_AUDIO in trackSelectionParameters.disabled
                 val canvas=if(video)checkNotNull(videoCanvas?.takeIf{it.isDisplayable}){"Video surface unavailable"}else null
-                val next=WindowsAudioEngine(dummyOutput,canvas)
+                val next=AsyncWindowsAudioEngine(audioWorker,dummyOutput,canvas)
                 engine=next
                 val local=when(spec.uri.scheme){
                     "file"->File(java.net.URI(spec.uri.toString()))
@@ -207,7 +212,7 @@ class ExoPlayer private constructor(private val context:Context,private val sour
     private fun poll() {
         if(released)return
         val output=engine ?: run { if(wants && prepared && error==null && resolving?.isActive!=true && C.TRACK_TYPE_AUDIO in trackSelectionParameters.disabled && videoCanvas?.isDisplayable==true && currentMediaItem!=null)start();return }
-        if(output.failed){fail(java.io.IOException("VLC could not decode recording"));return}
+        if(output.failed){fail(output.failure ?: java.io.IOException("VLC could not decode recording"));return}
         if(output.ended) {
             if(repeatMode==Player.REPEAT_MODE_ONE && wants){changeItem(index,Player.MEDIA_ITEM_TRANSITION_REASON_AUTO);return}
             if(hasNextMediaItem() && wants){changeItem(nextMediaItemIndex,Player.MEDIA_ITEM_TRANSITION_REASON_AUTO);return}
@@ -222,5 +227,5 @@ class ExoPlayer private constructor(private val context:Context,private val sour
     }
     override fun addListener(listener:Player.Listener){onThread();listeners.add(listener)}
     override fun removeListener(listener:Player.Listener){listeners.remove(listener)}
-    override fun release(){if(released)return;onThread();timer.stop();listeners.clear();clearOutput();scope.cancel();android.media.audiofx.WindowsAudioSessions.unregister(audioSessionId);released=true}
+    override fun release(){if(released)return;onThread();timer.stop();listeners.clear();clearOutput();scope.cancel();audioWorker.shutdown();android.media.audiofx.WindowsAudioSessions.unregister(audioSessionId);released=true}
 }
