@@ -57,12 +57,19 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v5
+      - name: Prepare original Figtree typography
+        shell: pwsh
+        run: |
+          python -m pip install fonttools==4.55.3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python windows-full-copy/native/prepare-fonts.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile entire original app for Windows (no exclusions)
         shell: pwsh
         run: |
           .\gradlew.bat -p windows-full-copy/native compileKotlin --stacktrace *> full-native-compiler.log
           $result = $LASTEXITCODE
-          Select-String -Path full-native-compiler.log -Pattern '^e:','^w:','What went wrong','Could not' | Select-Object -First 150 | ForEach-Object { $_.Line }
+          Select-String -Path full-native-compiler.log -Pattern '^e:','^w:','What went wrong','Could not' | Select-Object -First 600 | ForEach-Object { $_.Line }
           Get-Content full-native-compiler.log -Tail 25
           if ($result -ne 0) { exit $result }
           git diff --exit-code -- app

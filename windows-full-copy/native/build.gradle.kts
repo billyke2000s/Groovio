@@ -61,7 +61,14 @@ kotlin {
         if (backendVerification) kotlin.exclude("com/groovio/windowsfull/NativeEntry.kt")
     }
 }
+configurations.configureEach { exclude(group="org.jetbrains.kotlinx",module="kotlinx-coroutines-android") }
+tasks.withType<Test>().configureEach {
+    systemProperty("kotlinx.coroutines.fast.service.loader","false")
+    testLogging { exceptionFormat=org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL; showStackTraces=true }
+}
 sourceSets.main {
+    resources.srcDir(layout.buildDirectory.dir("native-fonts"))
+    resources.srcDir(layout.buildDirectory.dir("native-version"))
     resources.srcDir(originalApp.resolve("assets"))
     resources.srcDir(originalApp.resolve("res"))
 }
@@ -91,4 +98,14 @@ ksp {
     arg("room.schemaLocation", layout.buildDirectory.dir("schemas").get().asFile.absolutePath)
     arg("room.generateKotlin", "true")
 }
-application { mainClass.set("com.groovio.windowsfull.NativeEntryKt") }
+val nativeVersion by tasks.registering {
+    val version = providers.environmentVariable("GITHUB_RUN_NUMBER").orElse("0")
+    inputs.property("version",version)
+    outputs.dir(layout.buildDirectory.dir("native-version"))
+    doLast { layout.buildDirectory.file("native-version/windows-native-version.txt").get().asFile.apply { parentFile.mkdirs();writeText("0.1."+version.get()) } }
+}
+tasks.named("processResources") { dependsOn(nativeVersion) }
+application {
+    mainClass.set("com.groovio.windowsfull.NativeEntryKt")
+    applicationDefaultJvmArgs=listOf("-Dkotlinx.coroutines.fast.service.loader=false")
+}

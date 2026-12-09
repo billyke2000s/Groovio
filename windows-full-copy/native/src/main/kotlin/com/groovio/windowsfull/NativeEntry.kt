@@ -30,6 +30,7 @@ import kotlinx.coroutines.cancel
 
 /** Calls the real MainActivity.onCreate; the original setContent callback owns all screen layout. */
 fun main(args:Array<String>) {
+    System.setProperty("kotlinx.coroutines.fast.service.loader","false")
     val app=GroovioApplication()
     app.onCreate()
     val activity=MainActivity()
