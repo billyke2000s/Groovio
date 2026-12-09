@@ -96,7 +96,7 @@ fun main(args:Array<String>) {
                 NativeUpdateGate.exitApplication={exitApplication()}
                 onDispose{NativeUpdateGate.exitApplication=null}
             }
-            Window(onCloseRequest={exitApplication()},title="Groovio",state=rememberWindowState(width=500.dp,height=820.dp),onPreviewKeyEvent={
+            Window(onCloseRequest={exitApplication()},title="Groovio",state=rememberWindowState(width=1200.dp,height=800.dp),onPreviewKeyEvent={
                 if(it.type==KeyEventType.KeyDown && it.key==Key.Escape)back.back() else false
             }) {
                 DisposableEffect(window) {
