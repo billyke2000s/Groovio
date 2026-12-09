@@ -19,7 +19,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
       - uses: gradle/actions/setup-gradle@v5
@@ -46,11 +46,16 @@ jobs:
           $ErrorActionPreference='Stop'
           corepack enable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          corepack yarn install --immutable
+          # The supplied lockfile is Yarn Classic, not Yarn Berry.
+          $env:NODE_ENV='development'
+          corepack yarn@1.22.22 install --frozen-lockfile --production=false --non-interactive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          corepack yarn exec tsc --noEmit
+          foreach ($tool in @('node_modules/typescript/bin/tsc','node_modules/vite/bin/vite.js')) {
+            if (!(Test-Path $tool)) { throw "Required frontend build dependency missing: $tool" }
+          }
+          node node_modules/typescript/bin/tsc --noEmit
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          corepack yarn exec vite build
+          node node_modules/vite/bin/vite.js build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile proven native playback backend with local React API
         shell: pwsh
