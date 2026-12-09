@@ -103,8 +103,12 @@ jobs:
           Copy-Item $env:GROOVIO_VLC_DIR "$inputDir/vlc" -Recurse
           Copy-Item LICENSE "$inputDir/Groovio-LICENSE.txt"
           Copy-Item desktop/THIRD_PARTY.md "$inputDir/THIRD_PARTY.md"
-          & windows-wrapper/make-icon.ps1
-          $icon = (Resolve-Path 'windows-wrapper/groovio.ico').Path
+          $iconPath = Join-Path $PWD 'windows-full-copy/native/build/groovio.ico'
+          java -cp "$inputDir/*" com.groovio.windowsfull.NativeEntryKt --write-windows-icon $iconPath
+          if ($LASTEXITCODE -ne 0) { throw 'Original Windows icon generation failed' }
+          $icon = (Resolve-Path $iconPath).Path
+          $iconBytes = [System.IO.File]::ReadAllBytes($icon)
+          if ($iconBytes.Length -lt 102 -or [BitConverter]::ToUInt16($iconBytes,4) -ne 6) { throw 'Expected original six-resolution Windows icon' }
           $mainJar = @(Get-ChildItem $inputDir -Filter 'groovio-original-native*.jar')
           if ($mainJar.Count -ne 1) { throw 'Native original application jar missing or ambiguous' }
           $classes = jar tf $mainJar[0].FullName
@@ -133,7 +137,7 @@ jobs:
           if (!$iscc) { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe' }
           if (!(Test-Path $iscc)) { throw 'Inno Setup compiler missing' }
           $image = (Resolve-Path 'native-package/Groovio').Path
-          $icon = (Resolve-Path 'windows-wrapper/groovio.ico').Path
+          $icon = (Resolve-Path 'windows-full-copy/native/build/groovio.ico').Path
           $out = (New-Item -ItemType Directory -Force 'native-out').FullName
           $iss = (Get-Content desktop/windows-installer/Groovio.iss -Raw).Replace('875B9D9B-1B25-4AA6-9B6A-6433FC9DA3BC','ED4F76E7-B218-4B15-B752-BB0D32F51918').Replace('AppName=Groovio','AppName=Groovio Native').Replace('DefaultDirName={localappdata}\Groovio\Installed','DefaultDirName={localappdata}\Groovio\NativeInstalled').Replace('DefaultGroupName=Groovio','DefaultGroupName=Groovio Native').Replace('{userprograms}\Groovio','{userprograms}\Groovio Native').Replace('{userdesktop}\Groovio','{userdesktop}\Groovio Native')
           Set-Content native-installer.iss $iss

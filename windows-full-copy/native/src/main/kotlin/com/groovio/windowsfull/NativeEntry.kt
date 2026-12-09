@@ -40,6 +40,11 @@ import kotlinx.coroutines.cancel
 
 /** Native Windows entry point invoking the original Compose root directly. */
 fun main(args:Array<String>) {
+    if (args.firstOrNull()=="--write-windows-icon") {
+        require(args.size==2)
+        com.groovio.desktop.WindowsBrand.writeIco(File(args[1]))
+        return
+    }
     System.setProperty("kotlinx.coroutines.fast.service.loader","false")
     val smoke="--ui-smoke-test" in args
     val postUpdate="--post-update" in args
@@ -95,6 +100,7 @@ fun main(args:Array<String>) {
                 if(it.type==KeyEventType.KeyDown && it.key==Key.Escape)back.back() else false
             }) {
                 DisposableEffect(window) {
+                    window.iconImages=listOf(16,32,48,64,128,256).map { com.groovio.desktop.WindowsBrand.image(it) }
                     val listener=object:WindowAdapter(){
                         override fun windowActivated(e:WindowEvent){app.connectivity.recheck()}
                     }
