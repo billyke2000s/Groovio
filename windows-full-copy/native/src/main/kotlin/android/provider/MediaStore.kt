@@ -8,6 +8,7 @@ object MediaStore {
         const val SIZE="_size";const val DISPLAY_NAME="_display_name";const val MIME_TYPE="mime_type"
         const val RELATIVE_PATH="relative_path";const val IS_PENDING="is_pending"
     }
+    object Downloads { val EXTERNAL_CONTENT_URI=Uri.parse("content://groovio.windows.downloads/files") }
     object Audio { object Media {
         val EXTERNAL_CONTENT_URI=Uri.parse("content://groovio.windows.music/audio")
         const val _ID="_id";const val DISPLAY_NAME="_display_name";const val TITLE="title";const val ARTIST="artist"

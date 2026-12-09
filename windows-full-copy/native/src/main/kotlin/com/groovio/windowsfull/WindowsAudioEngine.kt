@@ -7,7 +7,7 @@ import java.io.File
 import java.net.URI
 
 /** Native decoding/output only; queue, library, recommendations and UI belong to the original app. */
-internal class WindowsAudioEngine(dummyOutput:Boolean=false):AutoCloseable {
+internal class WindowsAudioEngine(dummyOutput:Boolean=false,private val canvas:java.awt.Canvas?=null):AutoCloseable {
     init {
         val packaged=System.getProperty("jpackage.app-path")?.let { File(it).parentFile }?.resolve("app/vlc")
         val path=listOfNotNull(System.getenv("GROOVIO_VLC_DIR")?.let(::File),packaged)
@@ -15,8 +15,10 @@ internal class WindowsAudioEngine(dummyOutput:Boolean=false):AutoCloseable {
             ?: error("Windows VLC runtime missing")
         System.setProperty("jna.library.path",path.absolutePath)
     }
-    private val factory=MediaPlayerFactory(*if(dummyOutput) arrayOf("--no-video","--aout=dummy") else arrayOf("--no-video"))
-    private val player=factory.mediaPlayers().newMediaPlayer()
+    private val factory=MediaPlayerFactory(*when{canvas!=null->arrayOf("--no-audio");dummyOutput->arrayOf("--no-video","--aout=dummy");else->arrayOf("--no-video")})
+    private val player=if(canvas!=null)factory.mediaPlayers().newEmbeddedMediaPlayer().apply{
+        videoSurface().set(factory.videoSurfaces().newVideoSurface(canvas))
+    }else factory.mediaPlayers().newMediaPlayer()
     private val eq=factory.equalizer().newEqualizer()
     private var closed=false
     @Volatile var ended=false;private set
@@ -30,17 +32,26 @@ internal class WindowsAudioEngine(dummyOutput:Boolean=false):AutoCloseable {
         check(!closed);require(file.isFile) {"Local recording is missing"}
         open(file.absolutePath,normalise)
     }
-    @Synchronized fun openStream(url:String,normalise:Boolean=false) {
+    @Synchronized fun openStream(url:String,normalise:Boolean=false,headers:Map<String,String> = emptyMap()) {
         check(!closed)
         val uri=URI(url)
         require(uri.scheme=="https" && uri.host!=null && uri.userInfo==null) {"Expected an HTTPS recording URL"}
-        open(url,normalise)
+        open(url,normalise,headers)
     }
-    private fun open(source:String,normalise:Boolean) {
+    private fun open(source:String,normalise:Boolean,headers:Map<String,String> = emptyMap()) {
         player.controls().stop()
         ended=false;failed=false
-        val options=if(normalise) arrayOf(":no-video",":audio-filter=normvol") else arrayOf(":no-video")
-        check(player.media().play(source,*options)) {"Audio engine rejected recording"}
+        val options=mutableListOf(if(canvas!=null)":no-audio" else ":no-video")
+        if(normalise && canvas==null)options.add(":audio-filter=normvol")
+        for((key,value) in headers){
+            require(value.none{it=='\r'||it=='\n'||it=='\u0000'})
+            when(key.lowercase(java.util.Locale.ROOT)){
+                "user-agent"->options.add(":http-user-agent=$value")
+                "referer"->options.add(":http-referrer=$value")
+                else->throw java.io.IOException("Stream requires an unsupported request header")
+            }
+        }
+        check(player.media().play(source,*options.toTypedArray())) {"Audio engine rejected recording"}
     }
     @Synchronized fun snapshot():Snapshot {
         check(!closed)

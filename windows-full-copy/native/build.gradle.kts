@@ -39,13 +39,22 @@ val prepareOriginal by tasks.registering(Sync::class) {
             "                .setDriver(androidx.sqlite.driver.bundled.BundledSQLiteDriver())\n" +
             "                .setQueryCoroutineContext(kotlinx.coroutines.Dispatchers.IO).build()")
             .replace("AS last", "AS last_played").replace("h.last", "h.last_played"))
+        if(!backendVerification) {
+            // Block the original APK update path until the native channel has its own verified releases.
+            // Preserve the original check implementation in the generated source; only dispatch changes.
+            val checker=staged.get().file("com/groovio/app/update/UpdateChecker.kt").asFile
+            val code=checker.readText()
+            val signature="    fun check(): AvailableUpdate? {"
+            check(code.contains(signature))
+            checker.writeText(code.replace(signature,signature+"\n        com.groovio.windowsfull.NativeUpdateGate.requireWindowsChannel()"))
+        }
         val sourceFiles = fileTree(originalApp.resolve("java")).matching { include("**/*.kt", "**/*.java") }.files
         if (!backendVerification) {
             val copied = fileTree(staged).matching { include("**/*.kt", "**/*.java") }.files
             check(copied.size == sourceFiles.size) { "Full source input is incomplete" }
             sourceFiles.forEach { source ->
                 val relative = source.relativeTo(originalApp.resolve("java")).invariantSeparatorsPath
-                if (relative != "com/groovio/app/data/LibraryDatabase.kt") {
+                if (relative !in setOf("com/groovio/app/data/LibraryDatabase.kt","com/groovio/app/update/UpdateChecker.kt")) {
                     check(source.readBytes().contentEquals(staged.get().file(relative).asFile.readBytes())) {
                         "Unexpected source change: $relative"
                     }

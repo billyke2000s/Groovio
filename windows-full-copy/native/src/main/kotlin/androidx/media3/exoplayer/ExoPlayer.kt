@@ -50,8 +50,14 @@ class ExoPlayer private constructor(private val context:Context,private val sour
     private var rate=1f
     private var wants=false
     private val timer=Timer(100){poll()}.apply{start()}
-    // A positive identifier is reserved for a real audio engine; effects bind in the next adapter.
-    val audioSessionId=0
+    val audioSessionId=android.media.audiofx.WindowsAudioSessions.register(this)
+    private var effectBands:List<Int>?=null
+    private var normalisation=false
+    private var videoCanvas:java.awt.Canvas?=null
+    private var firstFrame=false
+    fun attachVideoSurface(canvas:java.awt.Canvas){videoCanvas=canvas}
+    fun setSessionEqualizer(bands:List<Int>?){effectBands=bands;engine?.equalizer(bands!=null,bands?:emptyList())}
+    fun setSessionNormalisation(value:Boolean){normalisation=value}
     var trackSelectionParameters=TrackSelectionParameters()
     override val mediaMetadata get()=currentMediaItem?.mediaMetadata ?: MediaMetadata()
     override val mediaItemCount get()=items.size
@@ -86,7 +92,7 @@ class ExoPlayer private constructor(private val context:Context,private val sour
     private fun reorder(){shuffleOrder=items.indices.toList().shuffled().let { order->if(index in order)listOf(index)+order.filter{it!=index} else order }}
     private fun clearOutput() {
         revision++;resolving?.cancel();resolving=null
-        engine?.close();engine=null;ready=false;seekPending=false
+        engine?.close();engine=null;ready=false;seekPending=false;firstFrame=false
         setPlaying(false)
     }
     private fun transition(old:Player.PositionInfo,reason:Int) {
@@ -148,7 +154,7 @@ class ExoPlayer private constructor(private val context:Context,private val sour
     override fun prepare() {
         onThread();if(currentMediaItem==null)return
         prepared=true;error=null
-        if(wants && resolving?.isActive!=true && engine==null)start()
+        if(wants && resolving?.isActive!=true && engine==null && (C.TRACK_TYPE_AUDIO !in trackSelectionParameters.disabled || videoCanvas?.isDisplayable==true))start()
     }
     override fun play() {
         onThread();wants=true
@@ -156,7 +162,7 @@ class ExoPlayer private constructor(private val context:Context,private val sour
         if(state==STATE_ENDED){pendingPosition=0;clearOutput();setState(STATE_IDLE)}
         prepared=true
         if(engine!=null){engine?.resume();return}
-        if(resolving?.isActive!=true)start()
+        if(resolving?.isActive!=true && (C.TRACK_TYPE_AUDIO !in trackSelectionParameters.disabled || videoCanvas?.isDisplayable==true))start()
     }
     override fun pause() {
         onThread();wants=false;engine?.pause();setPlaying(false)
@@ -173,20 +179,18 @@ class ExoPlayer private constructor(private val context:Context,private val sour
                 val uri=item.localConfiguration?.uri ?: error("Recording has no URI")
                 val spec=withContext(Dispatchers.IO){source.resolve(DataSpec(uri))}
                 if(request!=revision || !wants || released){if(request==revision)setState(STATE_IDLE);return@launch}
-                // Landscape video needs a distinct video renderer. Do not start audible duplicate streams.
-                check(C.TRACK_TYPE_AUDIO !in trackSelectionParameters.disabled){"Desktop landscape video renderer not connected"}
-                val next=WindowsAudioEngine(dummyOutput)
+                val video=C.TRACK_TYPE_AUDIO in trackSelectionParameters.disabled
+                val canvas=if(video)checkNotNull(videoCanvas?.takeIf{it.isDisplayable}){"Video surface unavailable"}else null
+                val next=WindowsAudioEngine(dummyOutput,canvas)
                 engine=next
                 val local=when(spec.uri.scheme){
                     "file"->File(java.net.URI(spec.uri.toString()))
                     "content"->context.contentResolver.readableFile(spec.uri) ?: error("Local music grant is unavailable")
                     else->null
                 }
-                if(local!=null)next.openFile(local)
-                else {
-                    check(spec.httpRequestHeaders.isEmpty()){"This stream needs request headers not supported by the Windows audio adapter"}
-                    next.openStream(spec.uri.toString())
-                }
+                if(local!=null)next.openFile(local,normalisation)
+                else next.openStream(spec.uri.toString(),normalisation,spec.httpRequestHeaders)
+                effectBands?.let{next.equalizer(true,it)}
                 seekPending=pendingPosition>0
                 next.gain((volume*100).toInt());next.speed(rate)
             } catch(e:CancellationException){throw e}
@@ -202,7 +206,7 @@ class ExoPlayer private constructor(private val context:Context,private val sour
     }
     private fun poll() {
         if(released)return
-        val output=engine ?: return
+        val output=engine ?: run { if(wants && prepared && error==null && resolving?.isActive!=true && C.TRACK_TYPE_AUDIO in trackSelectionParameters.disabled && videoCanvas?.isDisplayable==true && currentMediaItem!=null)start();return }
         if(output.failed){fail(java.io.IOException("VLC could not decode recording"));return}
         if(output.ended) {
             if(repeatMode==Player.REPEAT_MODE_ONE && wants){changeItem(index,Player.MEDIA_ITEM_TRANSITION_REASON_AUTO);return}
@@ -213,9 +217,10 @@ class ExoPlayer private constructor(private val context:Context,private val sour
         if(now.playing && !wants)output.pause()
         if(seekPending && now.seekable){output.seek(pendingPosition);seekPending=false}
         if(now.playing && !ready){ready=true;setState(STATE_READY)}
+        if(now.playing && videoCanvas!=null && !firstFrame){firstFrame=true;listeners.toList().forEach{it.onRenderedFirstFrame()}}
         setPlaying(now.playing && wants)
     }
     override fun addListener(listener:Player.Listener){onThread();listeners.add(listener)}
     override fun removeListener(listener:Player.Listener){listeners.remove(listener)}
-    override fun release(){if(released)return;onThread();timer.stop();listeners.clear();clearOutput();scope.cancel();released=true}
+    override fun release(){if(released)return;onThread();timer.stop();listeners.clear();clearOutput();scope.cancel();android.media.audiofx.WindowsAudioSessions.unregister(audioSessionId);released=true}
 }
