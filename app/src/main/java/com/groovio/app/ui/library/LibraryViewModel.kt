@@ -13,44 +13,49 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-class LibraryViewModel(app: Application) : AndroidViewModel(app) {
+class LibraryViewModel(app: Application) : AndroidViewModel(app), LibraryUiModel {
 
-    private val library = (app as GroovioApplication).library
+    private val groovio = app as GroovioApplication
+    private val library = groovio.library
+    override val recentCollections = groovio.collectionHistory.recent
+    override val followed = groovio.spoken.followed
+    override val savedSpoken = groovio.spoken.saved
+    override fun openSpoken(url: String) { groovio.spokenOpenRequest.value = url }
 
-    val favourites: StateFlow<List<TrackEntity>> = library.favourites
+    override val favourites: StateFlow<List<TrackEntity>> = library.favourites
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val recent: StateFlow<List<TrackEntity>> = library.recent(50)
+    override val recent: StateFlow<List<TrackEntity>> = library.recent(50)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val playlists: StateFlow<List<PlaylistSummary>> = library.playlists
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    val onRepeat: StateFlow<List<TrackEntity>> = library.onRepeat()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val forgottenFavourites: StateFlow<List<TrackEntity>> = library.forgottenFavourites()
+    override val playlists: StateFlow<List<PlaylistSummary>> = library.playlists
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun playlistName(id: Long): Flow<String?> = library.playlistName(id)
-    fun playlistItems(id: Long): Flow<List<PlaylistItem>> = library.playlistItems(id)
+    override val onRepeat: StateFlow<List<TrackEntity>> = library.onRepeat()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    override val forgottenFavourites: StateFlow<List<TrackEntity>> = library.forgottenFavourites()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun createPlaylist(name: String) {
+    override fun playlistName(id: Long): Flow<String?> = library.playlistName(id)
+    override fun playlistItems(id: Long): Flow<List<PlaylistItem>> = library.playlistItems(id)
+
+    override fun createPlaylist(name: String) {
         if (name.isBlank()) return
         viewModelScope.launch { library.createPlaylist(name) }
     }
 
-    fun renamePlaylist(id: Long, name: String) {
+    override fun renamePlaylist(id: Long, name: String) {
         if (name.isBlank()) return
         viewModelScope.launch { library.renamePlaylist(id, name) }
     }
 
-    fun deletePlaylist(id: Long) {
+    override fun deletePlaylist(id: Long) {
         viewModelScope.launch { library.deletePlaylist(id) }
     }
 
-    fun removeFromPlaylist(id: Long, position: Int) {
+    override fun removeFromPlaylist(id: Long, position: Int) {
         viewModelScope.launch { library.removeFromPlaylist(id, position) }
     }
 
-    fun unlike(track: TrackEntity) {
+    override fun unlike(track: TrackEntity) {
         viewModelScope.launch { library.setFavourite(track, false) }
     }
 }

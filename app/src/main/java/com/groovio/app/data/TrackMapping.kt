@@ -31,7 +31,7 @@ object TrackMapping {
     }
 
     fun fromOnline(track: OnlineTrack): TrackEntity =
-        TrackEntity("yt:${track.id}", track.title, track.artist, track.thumbnailUrl)
+        onlineTrackEntity(track)
 
     fun toMediaItem(track: TrackEntity): MediaItem =
         MediaItem.Builder()

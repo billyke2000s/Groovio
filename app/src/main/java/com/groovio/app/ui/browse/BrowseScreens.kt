@@ -325,20 +325,6 @@ private fun SongRow(
     }
 }
 
-/** Square album card used in shelves. */
-@Composable
-fun AlbumCard(album: OnlineAlbum, onClick: () -> Unit) {
-    Column(Modifier.width(140.dp).groovioClickable(onClickLabel = "Open ${album.title}", onClick = onClick)) {
-        GroovioArtwork(
-            model = album.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.size(140.dp).clip(RoundedCornerShape(6.dp)).background(GroovioColors.ArtworkFallback),
-        )
-        Text(album.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-        album.artist?.let { Text(it, color = GroovioColors.TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-    }
-}
-
 /** 1234567 -> "1.2M", 45300 -> "45.3K". */
 internal fun compactCount(n: Long): String = when {
     n >= 1_000_000_000 -> String.format(java.util.Locale.ROOT, "%.1fB", n / 1e9)

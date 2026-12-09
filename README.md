@@ -6,7 +6,7 @@
 
 A free, open-source Android music player with a dark interface, coral accents and a library that's yours.
 
-**Release clarity:** [v0.1.71](https://github.com/billyke2000s/Groovio/releases/tag/v0.1.71) is the last owner-confirmed song-playback build. **Features described below reflect newer experimental source and may not be in the stable APK or phone-verified.** See the [current source and verification index](docs/CURRENT_STATE.md).
+**Release clarity:** the latest stable release is the owner-tested experimental v0.1.259 build (confirmed on a phone on 6 December 2026). Experimental builds may be ahead of it. See the [current source and verification index](docs/CURRENT_STATE.md).
 
 [**Download APK**](https://github.com/billyke2000s/Groovio/releases) · [**Latest stable**](https://github.com/billyke2000s/Groovio/releases/latest) · [**Source code**](https://github.com/billyke2000s/Groovio)
 
@@ -36,7 +36,7 @@ Create playlists, save favourites and organise your collections in **Your Librar
 
 ### Your music, even offline
 
-Keep your downloads and imported audio together in **Your music**. Browse saved songs, play everything, shuffle or add music from your phone. Private completed downloads are the offline playback source; optional public copies in **Music/Groovio** are separate files on Android 10+. Some Home collections may still contain undownloaded tracks while offline.
+Keep your downloads and imported audio together in **Your music**. Browse saved songs, play everything, shuffle or add music from your phone. Private completed downloads are the offline playback source; optional public copies in **Music/Groovio** are separate files on Android 10+. While offline, Home only shows music you can actually play.
 
 ### A player that stays out of your way
 
@@ -52,7 +52,7 @@ Use the five-band equaliser, choose a preset or enable optional volume normalisa
 
 ### Podcasts and audiobooks
 
-Discover available episodes and recordings, save them to your library and resume where you left off. Direct links to individual saved items from every Library entry, automatic episode refresh and timestamp chapters are not finished.
+Discover available episodes and recordings, save them to your library and resume where you left off. Automatic episode refresh and timestamp chapters are not finished.
 
 ---
 
@@ -64,7 +64,7 @@ Discover available episodes and recordings, save them to your library and resume
 2. Open the downloaded file and allow installation from that source if Android asks.
 3. Launch Groovio and start listening.
 
-**Updating?** Install a newer signed APK over your existing app rather than uninstalling first. Use **Settings → Back up library** before testing new builds. In newer experimental code, Android 10+ also gets a pre-install JSON snapshot; Android 8/9 needs manual backup. Backups **exclude downloaded audio and individual song-play history**; repeating restore creates extra playlists.
+**Updating?** Install a newer signed APK over your existing app rather than uninstalling first. Use **Settings → Back up library** before testing new builds. In newer experimental code, Android 10+ also gets a pre-install JSON snapshot; Android 8/9 needs manual backup. Backups include play history but **exclude downloaded audio**; repeating restore creates extra playlists.
 
 [**Releases**](https://github.com/billyke2000s/Groovio/releases) · [**Experimental builds**](https://github.com/billyke2000s/Groovio/releases?q=experimental-v) · [**Build from source**](CONTRIBUTING.md)
 

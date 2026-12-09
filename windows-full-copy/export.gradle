@@ -1,0 +1,71 @@
+// Read-only export of the original Android build outputs. No app source or build file edits.
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.project(':app')
+    app.tasks.register('exportFullWindowsInput') {
+        dependsOn 'assembleDebug'
+        doLast {
+            def output = new File(gradle.rootProject.projectDir, 'windows-full-copy/build/input')
+            app.delete(output)
+            def classes = new File(output, 'classes')
+            def libs = new File(output, 'dependencies')
+            classes.mkdirs()
+            libs.mkdirs()
+            // Use the actual Android compiler outputs, including KSP-generated Room code.
+            ['compileDebugKotlin', 'compileDebugJavaWithJavac'].each { taskName ->
+                def compiler = app.tasks.named(taskName).get()
+                def directory = compiler.destinationDirectory.get().asFile
+                if (!directory.isDirectory()) throw new GradleException("Missing original compiler output: " + taskName)
+                app.copy { from directory; into classes }
+            }
+            if (!new File(classes, 'com/groovio/app/MainActivity.class').isFile() ||
+                !new File(classes, 'com/groovio/app/GroovioApplication.class').isFile()) {
+                throw new GradleException('Original Android entry points are missing')
+            }
+            def rJars = app.fileTree(new File(app.buildDir, 'intermediates')) {
+                include 'compile_and_runtime_not_namespaced_r_class_jar/debug/**/R.jar'
+                include 'compile_and_runtime_not_namespaced_r_class_jar/debug/R.jar'
+            }.files
+            if (rJars.empty) throw new GradleException('Generated Android resource classes missing')
+            rJars.eachWithIndex { file, i ->
+                app.copy { from file; into libs; rename { "generated-R-${i}.jar" } }
+            }
+            // Export all resolved runtime artifacts, not a hand-maintained dependency allowlist.
+            def artifacts = app.configurations.debugRuntimeClasspath.resolvedConfiguration.resolvedArtifacts
+            artifacts.sort { it.moduleVersion.id.toString() + ':' + it.name + ':' + (it.classifier ?: '') }.eachWithIndex { artifact, i ->
+                def file = artifact.file
+                def dest = new File(libs, String.format('%04d', i))
+                dest.mkdirs()
+                app.copy { from file; into dest }
+            }
+            // Include local runtime files too, which need not appear as module artifacts.
+            def exported = artifacts.collect { it.file.canonicalFile }.toSet()
+            app.configurations.debugRuntimeClasspath.files.findAll { !exported.contains(it.canonicalFile) }.sort { it.path }.eachWithIndex { file, i ->
+                app.copy { from file; into new File(libs, "local-${i}") }
+            }
+            def resources = new File(output, 'android-content')
+            // Copy ALL non-code runtime inputs: resources, assets, manifests, native libraries,
+            // raw files and any other files present in the Android main/debug source sets.
+            ['main', 'debug'].each { variant ->
+                def source = new File(app.projectDir, "src/${variant}")
+                if (source.isDirectory()) {
+                    app.copy {
+                        from source
+                        into new File(resources, variant)
+                        exclude 'java/**', 'kotlin/**'
+                    }
+                }
+            }
+            // Retain the Android compiler's processed resource package as data, not an APK.
+            app.copy {
+                from new File(app.buildDir, 'intermediates')
+                include 'processed_res/debug/**/resources*.ap_'
+                into new File(resources, 'compiled-resources')
+            }
+            def manifest = new File(output, 'inventory.txt')
+            manifest.text = 'Original Android compiler outputs: ' + app.fileTree(classes).matching { include '**/*.class' }.files.size() + ' class files\n' +
+                'Resolved runtime artifacts: ' + artifacts.size() + '\n' +
+                'Original Android entry: com.groovio.app.MainActivity\n'
+            println manifest.text
+        }
+    }
+}

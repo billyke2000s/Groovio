@@ -20,7 +20,7 @@ class HomeCardVisibility(context: Context) {
     }
 
     companion object {
-        fun key(section: String, id: String): String = "$section:$id"
-        fun visible(hidden: Set<String>, section: String, id: String): Boolean = key(section, id) !in hidden
+        fun key(section: String, id: String): String = HomeCardPolicy.key(section,id)
+        fun visible(hidden: Set<String>, section: String, id: String): Boolean = HomeCardPolicy.visible(hidden,section,id)
     }
 }

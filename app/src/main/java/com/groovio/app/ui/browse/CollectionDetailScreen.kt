@@ -1,6 +1,6 @@
 package com.groovio.app.ui.browse
 
-import androidx.activity.compose.BackHandler
+import com.groovio.app.ui.GroovioBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,7 +41,7 @@ fun CollectionDetailScreen(
     onMore: (TrackEntity) -> Unit,
     onOptions: (() -> Unit)? = null,
 ) {
-    BackHandler(onBack = onBack)
+    GroovioBackHandler(onBack = onBack)
     LazyColumn(Modifier.fillMaxSize()) {
         item(key = "collection-header") {
             Column(

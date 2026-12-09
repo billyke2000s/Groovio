@@ -482,15 +482,5 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
-data class SpotifyImportProgress(
-    val name: String,
-    val found: Int,
-    val missed: Int,
-    val total: Int,
-    val done: Boolean,
-)
-
-data class SleepTimer(val endsAtMs: Long?, val endOfTrack: Boolean)
-
 /** YouTube searches run at once while matching a pasted Spotify collection. */
 private const val SPOTIFY_PARALLEL_MATCHES = 4

@@ -67,3 +67,12 @@ Owner asked for every item from the 6 December review (signing keys deferred): s
 
 - The owner tested experimental v0.1.259 on their phone ("all working as far as I can see") and asked for it to become the public build. `docs/PHONE_PLAYBACK_APPROVAL.json` now records commit `76651dc`. Stable gets the experimental tree; `main`'s six unreleased commits are superseded (experimental already plays saved downloads through its data-source resolver; the Spotify match cache from #16 was never in a stable release).
 - The owner wants the stable build to carry the higher number. Build numbers stay shared across channels (Android needs ever-increasing version codes), so the updater now offers each user only their chosen channel: an experimental user is never prompted by a stable release, and a stable user never by an experimental one.
+
+## History carried over from `main` (superseded entries, kept for the record)
+
+## 2026-11-08 — Workflow: one branch and PR per phase
+Each phase is built on its own branch, must pass CI (unit tests, lint, debug APK), and is opened as a PR. The owner merges; agents do not merge to `main`.
+- `Release` workflow publishes `v0.1.<commit count>` for every app change on `main`.
+- All builds are signed with one key committed at `signing/groovio.jks` so updates install over each other. The owner accepted that a public key lets others build look-alike updates; Groovio holds no accounts or passwords.
+## 2026-11-19 — Manual releases only (supersedes the 8 November automatic-publishing procedure)
+The owner requested an end to update notices for non-product changes and release notes that users can understand. Pushing to `main` or `experimental` now runs normal build/test CI but does **not** publish a new APK release. Stable and experimental publishing requires a manual GitHub Actions dispatch with a plain-English change list. The publishing action rejects no-op source changes since the previous release in that channel; stable playback approval requirements still apply. The daily NewPipe Extractor workflow now checks a candidate in a CI runner only and does not push or publish. The app's update popup and version-checking behaviour are unchanged.

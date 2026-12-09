@@ -25,16 +25,6 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** "More like <song>": YouTube's related songs for the most recent online play. */
-data class RelatedShelf(val seedTitle: String, val tracks: List<OnlineTrack>)
-
-/** A discovery shelf that works without any history (charts, new albums, genres). */
-data class DiscoverShelf(
-    val title: String,
-    val tracks: List<OnlineTrack> = emptyList(),
-    val albums: List<OnlineAlbum> = emptyList(),
-)
-
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val groovio = app as GroovioApplication
     private val cardVisibility = HomeCardVisibility(app)
@@ -276,15 +266,6 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             installer.openInstallPermission()
         }
     }
-}
-
-sealed interface UpdateState {
-    val update: AvailableUpdate
-    data class Available(override val update: AvailableUpdate) : UpdateState
-    data class Downloading(override val update: AvailableUpdate, val progress: Float) : UpdateState
-    data class NeedsPermission(override val update: AvailableUpdate, val file: java.io.File) : UpdateState
-    data class Ready(override val update: AvailableUpdate, val file: java.io.File) : UpdateState
-    data class Failed(override val update: AvailableUpdate, val message: String) : UpdateState
 }
 
 /** Drops compilations and hour-long mixes that sometimes appear in song searches. */

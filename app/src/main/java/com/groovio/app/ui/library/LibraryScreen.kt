@@ -1,6 +1,6 @@
 package com.groovio.app.ui.library
 
-import androidx.activity.compose.BackHandler
+import com.groovio.app.ui.GroovioBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -67,10 +67,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.launch
 import com.groovio.app.data.TrackEntity
-import com.groovio.app.data.TrackMapping
+import com.groovio.app.data.onlineTrackEntity
 import com.groovio.app.ui.motion.groovioCombinedClickable
 import com.groovio.app.ui.theme.GroovioColors
 
@@ -84,7 +84,7 @@ object LibraryView {
 
 @Composable
 fun LibraryScreen(
-    vm: LibraryViewModel,
+    vm: LibraryUiModel,
     view: String,
     onViewChange: (String) -> Unit,
     currentMediaId: String?,
@@ -101,7 +101,7 @@ fun LibraryScreen(
     onOpenCollection: (com.groovio.app.data.RecentCollection) -> Unit = {},
     onLongPressCollection: (com.groovio.app.data.RecentCollection) -> Unit = {},
 ) {
-    if (view != LibraryView.ROOT) BackHandler { onViewChange(LibraryView.ROOT) }
+    if (view != LibraryView.ROOT) GroovioBackHandler { onViewChange(LibraryView.ROOT) }
     val playlistId = LibraryView.playlistId(view)
     when {
         view == LibraryView.LIKED -> LikedSongs(vm, currentMediaId, onPlay, onMore) { onViewChange(LibraryView.ROOT) }
@@ -129,7 +129,7 @@ private data class LibraryEntry(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryRoot(
-    vm: LibraryViewModel,
+    vm: LibraryUiModel,
     currentMediaId: String?,
     onPlay: (List<TrackEntity>, Int) -> Unit,
     onViewChange: (String) -> Unit,
@@ -145,13 +145,12 @@ private fun LibraryRoot(
     onOpenCollection: (com.groovio.app.data.RecentCollection) -> Unit,
     onLongPressCollection: (com.groovio.app.data.RecentCollection) -> Unit,
 ) {
-    val liked by vm.favourites.collectAsStateWithLifecycle()
-    val playlists by vm.playlists.collectAsStateWithLifecycle()
-    val recent by vm.recent.collectAsStateWithLifecycle()
-    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as com.groovio.app.GroovioApplication
-    val recentCollections by app.collectionHistory.recent.collectAsStateWithLifecycle()
-    val followed by app.spoken.followed.collectAsStateWithLifecycle()
-    val savedSpoken by app.spoken.saved.collectAsStateWithLifecycle()
+    val liked by vm.favourites.collectAsState()
+    val playlists by vm.playlists.collectAsState()
+    val recent by vm.recent.collectAsState()
+    val recentCollections by vm.recentCollections.collectAsState()
+    val followed by vm.followed.collectAsState()
+    val savedSpoken by vm.savedSpoken.collectAsState()
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var grid by rememberSaveable { mutableStateOf(false) }
     var alphabetical by rememberSaveable { mutableStateOf(false) }
@@ -163,8 +162,8 @@ private fun LibraryRoot(
         onLongPress = { onLongPressCollection(com.groovio.app.data.RecentCollection(
             "liked", "Liked songs", "Playlist", liked.firstOrNull()?.artworkUri, liked)) })
     // Smart playlists: built automatically from plays and likes; shown once they have songs.
-    val onRepeat by vm.onRepeat.collectAsStateWithLifecycle()
-    val forgotten by vm.forgottenFavourites.collectAsStateWithLifecycle()
+    val onRepeat by vm.onRepeat.collectAsState()
+    val forgotten by vm.forgottenFavourites.collectAsState()
     val smartEntries = listOfNotNull(
         onRepeat.takeIf { it.isNotEmpty() }?.let { songs ->
             val c = com.groovio.app.data.RecentCollection("smart:on-repeat", "On repeat", "Playlist", songs.first().artworkUri, songs)
@@ -177,7 +176,7 @@ private fun LibraryRoot(
                 Icons.Default.History, onOpen = { onOpenCollection(c) }, onLongPress = { onLongPressCollection(c) })
         },
     )
-    val filesEntry = LibraryEntry("local-files", "Your music", "Downloaded songs and music on this phone",
+    val filesEntry = LibraryEntry("local-files", "Your music", "Downloaded songs and local music",
         icon = Icons.Default.FolderOpen, onOpen = onOpenFiles)
     val collectionEntries = recentCollections.map { collection ->
         LibraryEntry("recent:${collection.id}", collection.title, collection.kind,
@@ -194,17 +193,17 @@ private fun LibraryRoot(
     }
     val podcastEntries = followed.filter { it.kind == "Podcasts" }.map { c ->
         LibraryEntry("podcast:${c.album.url}", c.album.title, "Podcast · Following",
-            c.album.thumbnailUrl, Icons.Default.Headphones, { app.spokenOpenRequest.value = c.album.url; onOpenSpoken("Podcasts") })
+            c.album.thumbnailUrl, Icons.Default.Headphones, { vm.openSpoken(c.album.url); onOpenSpoken("Podcasts") })
     } + savedSpoken.filter { it.kind == "Podcasts" }.map { item ->
         LibraryEntry("episode:${item.track.id}", item.track.title, "Saved episode",
-            item.track.thumbnailUrl, Icons.Default.Headphones, { onPlay(listOf(TrackMapping.fromOnline(item.track)), 0) })
+            item.track.thumbnailUrl, Icons.Default.Headphones, { onPlay(listOf(onlineTrackEntity(item.track)), 0) })
     }
     val audiobookEntries = followed.filter { it.kind == "Audiobooks" }.map { c ->
         LibraryEntry("book:${c.album.url}", c.album.title, "Saved audiobook",
-            c.album.thumbnailUrl, Icons.Default.MenuBook, { app.spokenOpenRequest.value = c.album.url; onOpenSpoken("Audiobooks") })
+            c.album.thumbnailUrl, Icons.Default.MenuBook, { vm.openSpoken(c.album.url); onOpenSpoken("Audiobooks") })
     } + savedSpoken.filter { it.kind == "Audiobooks" }.map { item ->
         LibraryEntry("recording:${item.track.id}", item.track.title, "Saved recording",
-            item.track.thumbnailUrl, Icons.Default.MenuBook, { onPlay(listOf(TrackMapping.fromOnline(item.track)), 0) })
+            item.track.thumbnailUrl, Icons.Default.MenuBook, { onPlay(listOf(onlineTrackEntity(item.track)), 0) })
     }
     val artistEntries = (liked + recent).mapNotNull { it.artist?.takeIf(String::isNotBlank) }
         .distinct().map { name ->
@@ -367,13 +366,13 @@ private fun ListHeader(title: String, onBack: () -> Unit, actions: @Composable (
 
 @Composable
 private fun LikedSongs(
-    vm: LibraryViewModel,
+    vm: LibraryUiModel,
     currentMediaId: String?,
     onPlay: (List<TrackEntity>, Int) -> Unit,
     onMore: (TrackEntity) -> Unit,
     onBack: () -> Unit,
 ) {
-    val liked by vm.favourites.collectAsStateWithLifecycle()
+    val liked by vm.favourites.collectAsState()
     Column(Modifier.fillMaxSize()) {
         ListHeader("Liked songs", onBack)
         DownloadCollectionButton(liked) { onPlay(liked, 0) }
@@ -396,15 +395,15 @@ private fun LikedSongs(
 
 @Composable
 private fun PlaylistDetail(
-    vm: LibraryViewModel,
+    vm: LibraryUiModel,
     id: Long,
     currentMediaId: String?,
     onPlay: (List<TrackEntity>, Int) -> Unit,
     onMore: (TrackEntity) -> Unit,
     onBack: () -> Unit,
 ) {
-    val name by remember(id) { vm.playlistName(id) }.collectAsStateWithLifecycle(initialValue = "")
-    val items by remember(id) { vm.playlistItems(id) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val name by remember(id) { vm.playlistName(id) }.collectAsState(initial = "")
+    val items by remember(id) { vm.playlistItems(id) }.collectAsState(initial = emptyList())
     var renaming by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val tracks = items.map { it.track }
@@ -444,7 +443,7 @@ private fun PlaylistDetail(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete “${name ?: ""}”?") },
-            text = { Text("The playlist is removed from this phone. Songs stay in Liked songs and history.") },
+            text = { Text("The playlist is removed from this device. Songs stay in Liked songs and history.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false

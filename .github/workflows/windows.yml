@@ -1,0 +1,163 @@
+name: Windows desktop preview
+on:
+  push:
+    branches: [main, experimental]
+    paths:
+      - 'desktop/**'
+      - 'app/src/main/java/com/groovio/app/**'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish this manually triggered build after tests pass'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          architecture: x64
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Test and assemble desktop
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop/src/main/resources | Out-Null
+          Set-Content desktop/src/main/resources/windows-build.txt "$env:GITHUB_RUN_ID`:$env:GITHUB_RUN_ATTEMPT"
+          .\gradlew.bat -p desktop --no-daemon test installDist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build Windows media session helper
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path (Resolve-Path 'desktop/build/install/groovio-desktop/lib').Path 'media-session'
+          dotnet publish desktop/windows-media-session/Groovio.MediaSession.csproj -c Release -r win-x64 --self-contained true -o $dir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$dir/Groovio.MediaSession.exe" --smoke-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Download and verify VLC runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://downloads.videolan.org/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.zip'
+          Invoke-WebRequest $base -OutFile vlc.zip
+          $expected = 'fcf30850371ad10c9373cc4f0f4501e7dee49e3e9ae9f20c72fb2661a1ca6323'
+          Write-Host "Expected SHA256: $expected"
+          Write-Host "Downloaded SHA256: $((Get-FileHash vlc.zip -Algorithm SHA256).Hash)"
+          if ($expected -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash vlc.zip -Algorithm SHA256).Hash -ne $expected) { throw 'VLC checksum mismatch' }
+          Expand-Archive vlc.zip -DestinationPath vlc-extracted
+          $vlc = Get-ChildItem vlc-extracted -Filter libvlc.dll -Recurse | Select-Object -First 1
+          if (!$vlc) { throw 'VLC runtime missing' }
+          $inputDir = 'desktop/build/install/groovio-desktop/lib'
+          Copy-Item $vlc.Directory.FullName "$inputDir/vlc" -Recurse
+          Copy-Item LICENSE "$inputDir/Groovio-LICENSE.txt"
+          Copy-Item desktop/THIRD_PARTY.md "$inputDir/THIRD_PARTY.md"
+          if (!(Test-Path "$inputDir/vlc/plugins")) { throw 'VLC plugins missing' }
+      - name: Package and smoke-test Windows application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inputDir = (Resolve-Path 'desktop/build/install/groovio-desktop/lib').Path
+          $env:GROOVIO_VLC_DIR = "$inputDir/vlc"
+          .\gradlew.bat -p desktop --no-daemon run --args="--smoke-test"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\gradlew.bat -p desktop --no-daemon run --args="--write-windows-icon build/groovio.ico"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $icon = (Resolve-Path 'desktop/build/groovio.ico').Path
+          Remove-Item Env:GROOVIO_VLC_DIR
+          $version = "0.1.$env:GITHUB_RUN_NUMBER"
+          jpackage --type app-image --name Groovio --icon $icon --input $inputDir --main-jar groovio-desktop.jar --main-class com.groovio.desktop.MainKt --dest package --app-version $version --vendor Groovio --add-modules java.se,jdk.unsupported,jdk.unsupported.desktop,jdk.crypto.ec,jdk.localedata,jdk.jfr,jdk.management,jdk.zipfs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $smoke = Start-Process -FilePath (Resolve-Path 'package/Groovio/Groovio.exe').Path -ArgumentList '--smoke-test' -PassThru
+          if (!$smoke.WaitForExit(30000)) { $smoke.Kill(); throw 'Packaged player smoke test timed out' }
+          if ($smoke.ExitCode -ne 0) { throw "Packaged smoke test failed: $($smoke.ExitCode)" }
+          $ui = Start-Process -FilePath (Resolve-Path 'package/Groovio/Groovio.exe').Path -ArgumentList '--ui-smoke-test' -PassThru
+          if (!$ui.WaitForExit(45000)) { $ui.Kill(); throw 'Packaged desktop startup test timed out' }
+          if ($ui.ExitCode -ne 0) {
+            $log = Join-Path $env:LOCALAPPDATA 'Groovio/logs/startup.log'
+            if (Test-Path $log) { Get-Content $log -Tail 80 }
+            throw "Packaged desktop startup test failed: $($ui.ExitCode)"
+          }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Compress-Archive -Path package/Groovio -DestinationPath out/Groovio-Windows-x64-portable.zip
+      - name: Build per-user Windows installer (no MSI)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (!$iscc) { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe' }
+          if (!(Test-Path $iscc)) { throw 'Inno Setup compiler not found' }
+          $version = "0.1.$env:GITHUB_RUN_NUMBER"
+          $image = (Resolve-Path 'package/Groovio').Path
+          $icon = (Resolve-Path 'desktop/build/groovio.ico').Path
+          $out = (Resolve-Path 'out').Path
+          & $iscc "/DAppVersion=$version" "/DImageSource=$image" "/DAppIcon=$icon" "/O$out" desktop/windows-installer/Groovio.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path 'out/Groovio-Windows-x64-Setup.exe')) { throw 'Installer missing' }
+      - name: Verify install and reinstall without reboot
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Resolve-Path 'out/Groovio-Windows-x64-Setup.exe').Path
+          $dir = Join-Path $env:RUNNER_TEMP 'Groovio-install-test'
+          function Install-Groovio($name) {
+            $log = Join-Path $env:RUNNER_TEMP "$name.log"
+            $params = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/RESTARTEXITCODE=77',"/DIR=`"$dir`"","/LOG=`"$log`"")
+            $p = Start-Process $setup -ArgumentList $params -PassThru
+            if (!$p.WaitForExit(180000)) { $p.Kill(); throw 'Installer timed out' }
+            if ($p.ExitCode -ne 0) { Get-Content $log -Tail 100; throw "Installer failed or requested a restart: $($p.ExitCode)" }
+            if (Select-String -Path $log -Pattern 'Need to restart Windows\? Yes' -Quiet) { throw 'Installer requested reboot' }
+          }
+          Install-Groovio 'first-install'
+          $first = @(Get-ChildItem "$dir/images" -Directory)
+          if ($first.Count -ne 1) { throw 'First version missing' }
+          $locked = [System.IO.File]::Open((Join-Path $first[0].FullName 'app/groovio-desktop.jar'),[System.IO.FileMode]::Open,[System.IO.FileAccess]::Read,[System.IO.FileShare]::None)
+          try { Install-Groovio 'reinstall-with-locked-old-file' } finally { $locked.Dispose() }
+          $images = @(Get-ChildItem "$dir/images" -Directory)
+          if ($images.Count -ne 2) { throw 'Reinstall did not stage a separate version' }
+          $new = $images | Where-Object { $_.FullName -ne $first[0].FullName } | Select-Object -First 1
+          $exe = Join-Path $new.FullName 'Groovio.exe'
+          $ui = Start-Process $exe -ArgumentList '--ui-smoke-test' -PassThru
+          if (!$ui.WaitForExit(45000)) { $ui.Kill(); throw 'Installed app startup timed out' }
+          if ($ui.ExitCode -ne 0) { throw "Installed app startup failed: $($ui.ExitCode)" }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Groovio-Windows-Installer
+          path: out/Groovio-Windows-x64-Setup.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Groovio-Windows-Update
+          path: out/Groovio-Windows-x64-portable.zip
+          if-no-files-found: error
+  publish:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: Groovio-Windows-Installer
+          path: out
+      - uses: actions/download-artifact@v7
+        with:
+          name: Groovio-Windows-Update
+          path: out
+      - name: Publish Windows preview without replacing Android stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="windows-preview-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" out/Groovio-Windows-x64-Setup.exe out/Groovio-Windows-x64-portable.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Groovio Windows preview" --notes "Native Windows application with a per-user Setup.exe installer, Start menu and uninstall support. No MSI or system reboot. The ZIP is the application-only update payload; normal users install using Setup.exe. Android feature parity and online playback are not yet verified."
