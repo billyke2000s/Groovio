@@ -22,7 +22,7 @@ class ExoPlayer private constructor(private val context:Context,private val sour
     private val dummyOutput:Boolean):Player {
     class Builder(private val context:Context) {
         private var source=DefaultMediaSourceFactory(DefaultHttpDataSource.Factory())
-        private var dummy=false
+        private var dummy=System.getProperty("groovio.smokeAudio")=="true"
         fun setMediaSourceFactory(v:DefaultMediaSourceFactory)=apply{source=v}
         fun setAudioAttributes(v:AudioAttributes,handleFocus:Boolean)=this
         fun setHandleAudioBecomingNoisy(v:Boolean)=this

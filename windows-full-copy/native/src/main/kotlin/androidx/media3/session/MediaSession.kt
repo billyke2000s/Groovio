@@ -106,7 +106,7 @@ class MediaController private constructor(private val session:MediaLibraryServic
                     val service=Services.start(app,token.component.type)
                     val session=checkNotNull(service.onGetSession(info)){"Original playback service did not create a session"}
                     result.set(MediaController(session,info))
-                }catch(e:Throwable){result.setException(e)}
+                }catch(e:Throwable){e.printStackTrace();result.setException(e)}
             }
             return result
         }

@@ -13,8 +13,8 @@ import org.json.JSONObject
  * This is not an Android runtime; unsupported services are reported, not fabricated.
  */
 open class Context(
-    val privateRoot: File = File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "Groovio/native"),
-    val musicRoot: File = File(System.getProperty("user.home"), "Music/Groovio")
+    val privateRoot: File = System.getProperty("groovio.smokeRoot")?.let { File(it,"private") } ?: File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "Groovio/native"),
+    val musicRoot: File = System.getProperty("groovio.smokeRoot")?.let { File(it,"music") } ?: File(System.getProperty("user.home"), "Music/Groovio")
 ) : AutoCloseable {
     val filesDir = File(privateRoot, "files").apply { mkdirs() }
     val cacheDir = File(privateRoot, "cache").apply { mkdirs() }

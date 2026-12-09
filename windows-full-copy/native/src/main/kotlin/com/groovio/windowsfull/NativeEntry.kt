@@ -11,6 +11,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import java.io.File
+import java.nio.file.Files
+import javax.swing.SwingUtilities
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.HasDefaultViewModelProviderFactory
@@ -31,15 +39,35 @@ import kotlinx.coroutines.cancel
 /** Calls the real MainActivity.onCreate; the original setContent callback owns all screen layout. */
 fun main(args:Array<String>) {
     System.setProperty("kotlinx.coroutines.fast.service.loader","false")
+    val smoke="--ui-smoke-test" in args
+    val logRoot=File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"),"Groovio/native/logs").apply{mkdirs()}
+    val log=File(logRoot,if(smoke)"smoke-startup.log" else "startup.log")
+    log.writeText("Original-source Windows startup\n")
+    fun note(value:String){synchronized(log){log.appendText(value+"\n")}}
+    val uncaught=java.util.concurrent.atomic.AtomicReference<Throwable?>()
+    Thread.setDefaultUncaughtExceptionHandler { _,failure ->
+        uncaught.compareAndSet(null,failure)
+        note(failure.stackTraceToString())
+        if(smoke)kotlin.system.exitProcess(1)
+    }
+    val smokeRoot=if(smoke)Files.createTempDirectory("groovio-native-smoke").toFile()else null
+    if(smoke){
+        System.setProperty("groovio.smokeRoot",smokeRoot!!.absolutePath)
+        System.setProperty("groovio.smokeAudio","true")
+        System.setProperty("skiko.renderApi","SOFTWARE")
+    }
     val app=GroovioApplication()
     app.onCreate()
+    if(smoke)app.settings.setOfflineOnly(true)
+    note("Original GroovioApplication.onCreate completed")
     val activity=MainActivity()
     activity.attach(app)
-    if(args.isNotEmpty()) activity.intent=android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+    if(!smoke && args.isNotEmpty()) activity.intent=android.content.Intent(android.content.Intent.ACTION_SEND).apply {
         type="text/plain";putExtra(android.content.Intent.EXTRA_TEXT,args.joinToString(" ").take(2000))
     }
     activity.onCreate(null)
     val root=checkNotNull(activity.content){"Original MainActivity did not install content"}
+    note("Original MainActivity.onCreate installed content")
     val owner=object:ViewModelStoreOwner,HasDefaultViewModelProviderFactory {
         override val viewModelStore=ViewModelStore()
         override val defaultViewModelProviderFactory=viewModelFactory {
@@ -52,7 +80,7 @@ fun main(args:Array<String>) {
     val back=BackStack()
     try {
         application {
-            Window(onCloseRequest={exitApplication()},title="Groovio",onPreviewKeyEvent={
+            Window(onCloseRequest={exitApplication()},title="Groovio",state=rememberWindowState(width=500.dp,height=820.dp),onPreviewKeyEvent={
                 if(it.type==KeyEventType.KeyDown && it.key==Key.Escape)back.back() else false
             }) {
                 DisposableEffect(window) {
@@ -66,15 +94,52 @@ fun main(args:Array<String>) {
                 CompositionLocalProvider(LocalContext provides activity,LocalViewModelStoreOwner provides owner,LocalDesktopBackStack provides back) {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                         val orientation=if(maxWidth>maxHeight)Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
-                        CompositionLocalProvider(LocalConfiguration provides Configuration(orientation)) { root() }
+                        CompositionLocalProvider(LocalConfiguration provides Configuration(orientation)) {
+                            root()
+                            if(smoke){
+                                val vm:PlayerViewModel=viewModel()
+                                LaunchedEffect(Unit){
+                                    try {
+                                        withTimeout(35_000) {
+                                            vm.state.first { s->if(s.error!=null)error(s.error!!);s.connected }
+                                            delay(1200)
+                                            check(window.isShowing){"Original Compose window is not showing"}
+                                            note("Original interface composed; original playback service connected")
+                                            val file=File(smokeRoot!!,"smoke.wav")
+                                            val bytes=ByteArray(16000*2*12)
+                                            javax.sound.sampled.AudioInputStream(bytes.inputStream(),javax.sound.sampled.AudioFormat(16000f,16,1,true,false),bytes.size/2L).use{
+                                                javax.sound.sampled.AudioSystem.write(it,javax.sound.sampled.AudioFileFormat.Type.WAVE,file)
+                                            }
+                                            val uri=app.contentResolver.grantSelectedFile(file)
+                                            vm.playStored(listOf(com.groovio.app.data.TrackEntity(uri.toString(),"Windows startup audio test","Groovio",null)),0)
+                                            vm.state.first { s->if(s.error!=null)error(s.error!!);s.isPlaying }
+                                            vm.positionMs.first { it>=250L }
+                                            vm.togglePlay()
+                                            vm.state.first { !it.isPlaying }
+                                            check(uncaught.get()==null){"Unhandled exception during original UI startup"}
+                                            note("PASS: original MainActivity, original Compose root, original PlayerViewModel and service, local VLC playback and pause")
+                                            runCatching {
+                                                val point=window.locationOnScreen
+                                                val capture=java.awt.Robot().createScreenCapture(java.awt.Rectangle(point.x,point.y,window.width,window.height))
+                                                javax.imageio.ImageIO.write(capture,"png",File(logRoot,"original-ui-smoke.png"))
+                                            }
+                                        }
+                                        exitApplication()
+                                    }catch(e:Throwable){note(e.stackTraceToString());kotlin.system.exitProcess(1)}
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     } finally {
+        val clear=Runnable{owner.viewModelStore.clear()}
+        if(SwingUtilities.isEventDispatchThread())clear.run()else SwingUtilities.invokeAndWait(clear)
         androidx.media3.session.MediaController.closeFor(app)
-        owner.viewModelStore.clear()
+        runBlocking { withTimeoutOrNull(5000) { app.appScope.coroutineContext[Job]?.children?.toList()?.joinAll() } }
         app.appScope.cancel()
         app.close()
+        smokeRoot?.deleteRecursively()
     }
 }

@@ -64,6 +64,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python windows-full-copy/native/prepare-fonts.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Download and verify VLC runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://downloads.videolan.org/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.zip'
+          Invoke-WebRequest $base -OutFile vlc.zip
+          $expected = 'fcf30850371ad10c9373cc4f0f4501e7dee49e3e9ae9f20c72fb2661a1ca6323'
+          Write-Host "Expected SHA256: $expected"
+          Write-Host "Downloaded SHA256: $((Get-FileHash vlc.zip -Algorithm SHA256).Hash)"
+          if ($expected -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash vlc.zip -Algorithm SHA256).Hash -ne $expected) { throw 'VLC checksum mismatch' }
+          Expand-Archive vlc.zip -DestinationPath vlc-extracted
+          $vlc = Get-ChildItem vlc-extracted -Filter libvlc.dll -Recurse | Select-Object -First 1
+          if (!$vlc) { throw 'VLC runtime missing' }
+          "GROOVIO_VLC_DIR=$($vlc.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Compile entire original app for Windows (no exclusions)
         shell: pwsh
         run: |
@@ -74,6 +88,68 @@ jobs:
           if ($result -ne 0) { exit $result }
           git diff --exit-code -- app
           if ($LASTEXITCODE -ne 0) { throw 'Android project changed' }
+      - name: Package actual original-source Windows executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\gradlew.bat -p windows-full-copy/native installDist --stacktrace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $inputDir = (Resolve-Path 'windows-full-copy/native/build/install/groovio-original-native/lib').Path
+          Copy-Item $env:GROOVIO_VLC_DIR "$inputDir/vlc" -Recurse
+          Copy-Item LICENSE "$inputDir/Groovio-LICENSE.txt"
+          Copy-Item desktop/THIRD_PARTY.md "$inputDir/THIRD_PARTY.md"
+          & windows-wrapper/make-icon.ps1
+          $icon = (Resolve-Path 'windows-wrapper/groovio.ico').Path
+          $mainJar = @(Get-ChildItem $inputDir -Filter 'groovio-original-native*.jar')
+          if ($mainJar.Count -ne 1) { throw 'Native original application jar missing or ambiguous' }
+          jpackage --type app-image --name Groovio --icon $icon --input $inputDir --main-jar $mainJar[0].Name --main-class com.groovio.windowsfull.NativeEntryKt --dest native-package --app-version "0.1.$env:GITHUB_RUN_NUMBER" --vendor Groovio --java-options "-Dkotlinx.coroutines.fast.service.loader=false" --add-modules java.se,jdk.unsupported,jdk.unsupported.desktop,jdk.crypto.ec,jdk.localedata,jdk.management,jdk.zipfs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Launch original UI and verify actual playback from packaged EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item Env:GROOVIO_VLC_DIR -ErrorAction SilentlyContinue
+          $exe = (Resolve-Path 'native-package/Groovio/Groovio.exe').Path
+          $smoke = Start-Process $exe -ArgumentList '--ui-smoke-test' -PassThru
+          if (!$smoke.WaitForExit(60000)) { $smoke.Kill(); throw 'Original UI startup timed out' }
+          $log = Join-Path $env:LOCALAPPDATA 'Groovio/native/logs/smoke-startup.log'
+          if (Test-Path $log) { Get-Content $log }
+          if ($smoke.ExitCode -ne 0) { throw "Original application startup failed: $($smoke.ExitCode)" }
+          if (!(Test-Path $log) -or !(Select-String -Path $log -Pattern 'PASS: original MainActivity' -Quiet)) { throw 'Actual original UI and playback were not verified' }
+      - name: Build normal per-user no-reboot installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (!$iscc) { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe' }
+          if (!(Test-Path $iscc)) { throw 'Inno Setup compiler missing' }
+          $image = (Resolve-Path 'native-package/Groovio').Path
+          $icon = (Resolve-Path 'windows-wrapper/groovio.ico').Path
+          $out = (New-Item -ItemType Directory -Force 'native-out').FullName
+          $iss = (Get-Content desktop/windows-installer/Groovio.iss -Raw).Replace('875B9D9B-1B25-4AA6-9B6A-6433FC9DA3BC','ED4F76E7-B218-4B15-B752-BB0D32F51918').Replace('AppName=Groovio','AppName=Groovio Native').Replace('DefaultDirName={localappdata}\Groovio\Installed','DefaultDirName={localappdata}\Groovio\NativeInstalled').Replace('DefaultGroupName=Groovio','DefaultGroupName=Groovio Native').Replace('{userprograms}\Groovio','{userprograms}\Groovio Native').Replace('{userdesktop}\Groovio','{userdesktop}\Groovio Native')
+          Set-Content native-installer.iss $iss
+          & $iscc "/DAppVersion=0.1.$env:GITHUB_RUN_NUMBER" "/DImageSource=$image" "/DAppIcon=$icon" "/O$out" native-installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Rename-Item "$out/Groovio-Windows-x64-Setup.exe" 'Groovio-Native-Windows-x64-Setup.exe'
+          $setup = Join-Path $out 'Groovio-Native-Windows-x64-Setup.exe'
+          $dir = Join-Path $env:RUNNER_TEMP 'Groovio-native-install-test'
+          $params = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/RESTARTEXITCODE=77',"/DIR=`"$dir`"")
+          $process = Start-Process $setup -ArgumentList $params -PassThru
+          if (!$process.WaitForExit(180000)) { $process.Kill(); throw 'Installer timed out' }
+          if ($process.ExitCode -ne 0) { throw "Installer failed or requested a restart: $($process.ExitCode)" }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Groovio-Native-Windows-Installer
+          path: native-out/Groovio-Native-Windows-x64-Setup.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: original-native-startup-diagnostics
+          path: |
+            ${{ env.LOCALAPPDATA }}/Groovio/native/logs/smoke-startup.log
+            ${{ env.LOCALAPPDATA }}/Groovio/native/logs/original-ui-smoke.png
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v6
         if: always()
         with:
