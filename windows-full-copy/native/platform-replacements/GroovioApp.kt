@@ -23,6 +23,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -103,7 +108,9 @@ fun GroovioApp(
     homeVm: HomeViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val position by vm.positionMs.collectAsStateWithLifecycle(initialValue = 0L)
+    val positionState = vm.positionMs.collectAsStateWithLifecycle(initialValue = 0L)
+    val searchInput by searchVm.input.collectAsStateWithLifecycle()
+    var rightPanel by rememberSaveable { mutableStateOf("none") }
     val isFavourite by vm.isFavourite.collectAsStateWithLifecycle()
     val playlists by vm.playlists.collectAsStateWithLifecycle()
     val spotifyImport by vm.spotifyImport.collectAsStateWithLifecycle()
@@ -181,15 +188,27 @@ fun GroovioApp(
     val route by nav.currentBackStackEntryAsState()
     val currentRoute = route?.destination?.route ?: Routes.TABS
     BoxWithConstraints(Modifier.fillMaxSize().background(GroovioColors.Background)) {
-        val wide = maxWidth >= 760.dp
+        val wide = maxWidth >= 860.dp
+        val showRight = wide && maxWidth >= 1180.dp && rightPanel != "none" && currentRoute != Routes.PLAYER
         CompositionLocalProvider(LocalWindowsWide provides wide) {
         Column(Modifier.fillMaxSize()) {
-        Row(Modifier.weight(1f).fillMaxWidth()) {
+        if(wide) WindowsTopBar(searchInput,currentRoute == Routes.SEARCH,
+            onSearch = { query ->
+                searchVm.onQueryChange(query)
+                if(currentRoute != Routes.SEARCH) nav.navigate(Routes.SEARCH) { launchSingleTop = true }
+            },
+            onHome = { nav.popBackStack(Routes.TABS,inclusive=false);selectTab(Tab.HOME) },
+            onBack = { if(currentRoute != Routes.TABS) nav.popBackStack() else if(details.isNotEmpty()) details.removeAt(details.lastIndex) },
+            canGoBack = currentRoute != Routes.TABS || details.isNotEmpty(),
+            onSettings = { nav.navigate(Routes.SETTINGS){launchSingleTop=true} })
+        Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal=if(wide)8.dp else 0.dp),horizontalArrangement=Arrangement.spacedBy(if(wide)8.dp else 0.dp)) {
             if (wide) WindowsSidebar(
                 selected = if (currentRoute == Routes.SEARCH) Tab.SEARCH else if(currentRoute == Routes.TABS) tab else null,
                 settings = currentRoute == Routes.SETTINGS,
                 files = currentRoute == Routes.LOCAL_FILES || currentRoute == Routes.DOWNLOADS,
                 playlists = playlists,
+                onLiked = { nav.popBackStack(Routes.TABS,inclusive=false);details.clear();tab=Tab.LIBRARY;libraryView=LibraryView.LIKED },
+                likedCount=liked.size,
                 onTab = { t ->
                     nav.popBackStack(Routes.TABS, inclusive = false)
                     selectTab(t)
@@ -206,7 +225,7 @@ fun GroovioApp(
                 onBack = { if(currentRoute != Routes.TABS) nav.popBackStack() else if(details.isNotEmpty()) details.removeAt(details.lastIndex) },
                 canGoBack = currentRoute != Routes.TABS || details.isNotEmpty(),
             )
-            Box(Modifier.weight(1f)) {
+            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(if(wide)8.dp else 0.dp)).background(GroovioColors.Background)) {
     NavHost(
         navController = nav,
         startDestination = Routes.TABS,
@@ -388,7 +407,7 @@ fun GroovioApp(
                         }
                     }
                 }
-                if (!wide) GroovioBottomBar(state, position, tab, ::selectTab,
+                if (!wide) GroovioBottomBar(state, positionState.value, tab, ::selectTab,
                     { nav.navigate(Routes.PLAYER) { launchSingleTop = true } },
                     vm::togglePlay, vm::next, vm::previous)
             }
@@ -425,7 +444,7 @@ fun GroovioApp(
             }
             PlayerScreen(
                 state = state,
-                positionMs = position,
+                positionMs = positionState.value,
                 onCollapse = { nav.popBackStack() },
                 onOpenQueue = { nav.navigate(Routes.QUEUE) { launchSingleTop = true } },
                 onTogglePlay = vm::togglePlay,
@@ -499,14 +518,18 @@ fun GroovioApp(
     }
 
             }
+            if(showRight) WindowsRightPanel(rightPanel,state,onClose={rightPanel="none"},onPlayAt=vm::playAt,onOpen={nav.navigate(Routes.PLAYER){launchSingleTop=true}})
         }
         if(wide && currentRoute != Routes.PLAYER) WindowsPlaybackBar(
-            state = state, position = position, favourite = isFavourite,
+            state = state, position = positionState.value, favourite = isFavourite,
+            volume = vm.desktopVolume.collectAsStateWithLifecycle().value, onVolume=vm::setDesktopVolume,
+            activePanel=rightPanel,
+            onNowPlaying={ if(maxWidth>=1180.dp) rightPanel=if(rightPanel=="playing")"none" else "playing" else nav.navigate(Routes.PLAYER){launchSingleTop=true} },
             onOpen = { if(state.hasItem) nav.navigate(Routes.PLAYER) { launchSingleTop = true } },
             onPlay = vm::togglePlay, onNext = vm::next, onPrevious = vm::previous,
             onSeek = vm::seekTo, onShuffle = vm::toggleShuffle, onRepeat = vm::cycleRepeat,
             onFavourite = vm::toggleFavourite,
-            onQueue = { nav.navigate(Routes.QUEUE) { launchSingleTop = true } },
+            onQueue = { if(maxWidth>=1180.dp)rightPanel=if(rightPanel=="queue")"none" else "queue" else nav.navigate(Routes.QUEUE) { launchSingleTop = true } },
         )
         }
         }

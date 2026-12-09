@@ -89,8 +89,10 @@ class ExoPlayer private constructor(private val context:Context,private val reso
     override var playWhenReady:Boolean
         get()=wants
         set(value){if(value)play() else pause()}
+    private var userGain=1f
+    fun setUserGain(v:Float){userGain=v.coerceIn(0f,1f);engine?.gain((volume*userGain*100).toInt())}
     override var volume:Float=1f
-        set(v){val next=v.coerceIn(0f,1f);if(field!=next){field=next;engine?.gain((field*100).toInt())}}
+        set(v){val next=v.coerceIn(0f,1f);if(field!=next){field=next;engine?.gain((field*userGain*100).toInt())}}
     override var shuffleModeEnabled=false
         set(v){if(field!=v){field=v;reorder();emit(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)}}
     override var repeatMode=Player.REPEAT_MODE_OFF
@@ -203,7 +205,7 @@ class ExoPlayer private constructor(private val context:Context,private val reso
                 else next.openStream(recording.location,normalisation,recording.headers)
                 effectBands?.let{next.equalizer(true,it)}
                 seekPending=pendingPosition>0
-                next.gain((volume*100).toInt());next.speed(rate)
+                next.gain((volume*userGain*100).toInt());next.speed(rate)
             } catch(e:CancellationException){throw e}
             catch(e:Exception){if(request==revision && !released)fail(e)}
             finally{if(request==revision)resolving=null}

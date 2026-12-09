@@ -74,7 +74,7 @@ val prepareOriginal by tasks.registering(Sync::class) {
         }
         if (!backendVerification) {
             mapOf("GroovioApp.kt" to "ui/GroovioApp.kt", "HomeScreen.kt" to "ui/home/HomeScreen.kt",
-                "AlbumCard.kt" to "ui/browse/AlbumCard.kt","WindowsChrome.kt" to "ui/WindowsChrome.kt").forEach { (name,path) ->
+                "AlbumCard.kt" to "ui/browse/AlbumCard.kt","WindowsChrome.kt" to "ui/WindowsChrome.kt","SharedSearchScreen.kt" to "ui/search/SharedSearchScreen.kt").forEach { (name,path) ->
                 file("platform-replacements/"+name).copyTo(staged.get().file("com/groovio/app/"+path).asFile,overwrite=true)
             }
         }
@@ -84,7 +84,7 @@ val prepareOriginal by tasks.registering(Sync::class) {
             check(copied.size == sourceFiles.size - 1) { "Unexpected missing original source files" }
             sourceFiles.forEach { source ->
                 val relative = source.relativeTo(originalApp.resolve("java")).invariantSeparatorsPath
-                if (relative !in setOf("com/groovio/app/MainActivity.kt","com/groovio/app/widget/PlayerWidget.kt","com/groovio/app/playback/GroovioPlaybackService.kt","com/groovio/app/playback/PlayerViewModel.kt","com/groovio/app/data/LibraryDatabase.kt","com/groovio/app/update/UpdateChecker.kt","com/groovio/app/update/UpdateInstaller.kt","com/groovio/app/ui/GroovioApp.kt","com/groovio/app/ui/home/HomeScreen.kt","com/groovio/app/ui/browse/AlbumCard.kt")) {
+                if (relative !in setOf("com/groovio/app/MainActivity.kt","com/groovio/app/widget/PlayerWidget.kt","com/groovio/app/playback/GroovioPlaybackService.kt","com/groovio/app/playback/PlayerViewModel.kt","com/groovio/app/data/LibraryDatabase.kt","com/groovio/app/update/UpdateChecker.kt","com/groovio/app/update/UpdateInstaller.kt","com/groovio/app/ui/GroovioApp.kt","com/groovio/app/ui/home/HomeScreen.kt","com/groovio/app/ui/browse/AlbumCard.kt","com/groovio/app/ui/search/SharedSearchScreen.kt")) {
                     check(source.readBytes().contentEquals(staged.get().file(relative).asFile.readBytes())) {
                         "Unexpected source change: $relative"
                     }

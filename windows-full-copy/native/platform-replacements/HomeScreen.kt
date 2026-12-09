@@ -135,10 +135,10 @@ fun HomeScreen(
 
     val desktop = LocalWindowsWide.current
     BoxWithConstraints(modifier.fillMaxSize()) {
-    val columns = if(desktop) ((maxWidth.value - 48f) / 230f).toInt().coerceIn(2,8) else 2
-    val cardWidth = if(desktop) ((maxWidth.value - 48f - (columns-1)*16f)/columns).coerceIn(156f,220f).dp else 140.dp
+    val columns = if(desktop) ((maxWidth.value - 32f + 12f) / 178f).toInt().coerceIn(2,9) else 2
+    val cardWidth = if(desktop) ((maxWidth.value - 32f - (columns-1)*12f)/columns).coerceIn(116f,208f).dp else 140.dp
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-        item {
+        if(!desktop) item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 GroovioHomeMark(Modifier.padding(end = 10.dp).size(30.dp))
@@ -153,7 +153,7 @@ fun HomeScreen(
         }
 
         item {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = if(desktop)12.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(listOf("All", "Music", "Podcasts", "Audiobooks")) { label ->
                     androidx.compose.material3.FilterChip(selected = filter == label, onClick = { onFilter(label) },
                         label = { Text(label) }, shape = androidx.compose.foundation.shape.CircleShape, border = null, colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
@@ -442,22 +442,9 @@ private fun <T> LazyListScope.responsiveShelf(
     prefix:String, entries:List<T>, wide:Boolean, columns:Int,
     id:(T)->Any, card:@Composable (Int,T)->Unit,
 ) {
-    if(wide) {
-        entries.withIndex().toList().chunked(columns).forEachIndexed { rowIndex,row ->
-            item(key="$prefix-row-$rowIndex") {
-                Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),
-                    horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-                    row.forEach { entry ->
-                        androidx.compose.runtime.key(entry.index,id(entry.value)) { card(entry.index,entry.value) }
-                    }
-                }
-            }
-        }
-    } else {
-        item(key="$prefix-shelf") {
-            LazyRow(contentPadding=PaddingValues(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                itemsIndexed(entries,key={index,entry->"$prefix-$index-${id(entry)}"}) { index,entry -> card(index,entry) }
-            }
+    item(key="$prefix-shelf") {
+        LazyRow(contentPadding=PaddingValues(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            itemsIndexed(entries,key={index,entry->"$prefix-$index-${id(entry)}"}) { index,entry -> card(index,entry) }
         }
     }
 }
