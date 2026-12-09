@@ -4,6 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.onFocusChanged
@@ -67,15 +76,16 @@ internal fun WindowsTopBar(query:String,searching:Boolean,onSearch:(String)->Uni
 @Composable
 internal fun WindowsSidebar(
     selected: Tab?, settings: Boolean, files: Boolean, playlists: List<PlaylistSummary>,
-    likedCount:Int,onLiked:()->Unit,
+    likedCount:Int,onLiked:()->Unit,width:Dp,collapsed:Boolean,onCollapse:()->Unit,
     onTab: (Tab) -> Unit, onSettings: () -> Unit, onFiles: () -> Unit,
     onPlaylist: (Long) -> Unit, onBack: () -> Unit, canGoBack: Boolean,
 ) {
     var filter by remember{mutableStateOf("")}
-    var collapsed by rememberSaveable{mutableStateOf(false)}
-    Column(Modifier.width(if(collapsed)72.dp else 268.dp).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(C.Surface).padding(10.dp)) {
+    var mode by rememberSaveable{mutableStateOf("List")}
+    var menu by remember{mutableStateOf(false)}
+    Column(Modifier.width(width).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(C.Surface).padding(10.dp)) {
         Row(Modifier.fillMaxWidth().padding(bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
-            IconButton(onClick={collapsed=!collapsed}){Icon(Icons.Default.LibraryMusic,if(collapsed)"Expand library" else "Collapse library")}
+            IconButton(onClick=onCollapse){Icon(Icons.Default.LibraryMusic,if(collapsed)"Expand library" else "Collapse library")}
             if(!collapsed){
                 Text("Your Library",fontSize=16.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f).clickable{onTab(Tab.LIBRARY)})
                 IconButton(onClick={onTab(Tab.CREATE)}){Icon(Icons.Default.Add,"Create playlist")}
@@ -86,17 +96,33 @@ internal fun WindowsSidebar(
                 FilterChip(selected=selected==Tab.LIBRARY,onClick={onTab(Tab.LIBRARY)},label={Text("Playlists")})
                 FilterChip(selected=files,onClick=onFiles,label={Text("Downloaded")})
             }
-            OutlinedTextField(filter,{filter=it},singleLine=true,placeholder={Text("Search your library",fontSize=13.sp)},leadingIcon={Icon(Icons.Default.Search,null)},modifier=Modifier.fillMaxWidth().padding(vertical=8.dp),shape=RoundedCornerShape(8.dp))
+            Row(verticalAlignment=Alignment.CenterVertically){
+                OutlinedTextField(filter,{filter=it},singleLine=true,placeholder={Text("Search library",fontSize=12.sp)},leadingIcon={Icon(Icons.Default.Search,null)},modifier=Modifier.weight(1f).padding(vertical=8.dp),shape=RoundedCornerShape(8.dp))
+                Box {
+                    TextButton(onClick={menu=true}){Text(mode,fontSize=12.sp)}
+                    DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                        listOf("Compact","List","Grid").forEach{ option ->
+                            DropdownMenuItem(text={Text(option,color=if(option==mode) C.Accent else C.Text)},onClick={mode=option;menu=false})
+                        }
+                    }
+                }
+            }
         }
-        LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+        if(!collapsed && mode=="Grid") {
+            LazyVerticalGrid(columns=GridCells.Adaptive(104.dp),modifier=Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                if("Liked Songs".contains(filter,true))item{LibraryGridTile("Liked Songs",null,Icons.Default.Favorite,onLiked)}
+                if("Your music".contains(filter,true))item{LibraryGridTile("Your music",null,Icons.Default.FolderOpen,onFiles)}
+                items(playlists.filter{it.name.contains(filter,true)},key={it.id}){playlist->LibraryGridTile(playlist.name,playlist.artworkUri,Icons.AutoMirrored.Filled.QueueMusic){onPlaylist(playlist.id)}}
+            }
+        } else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
             if("Liked Songs".contains(filter,true))item {
-                LibraryTile("Liked Songs","Playlist · $likedCount songs",null,Icons.Default.Favorite,collapsed,onLiked)
+                LibraryTile("Liked Songs","Playlist · $likedCount songs",null,Icons.Default.Favorite,collapsed,onLiked,compact=mode=="Compact")
             }
             if("Your music".contains(filter,true))item {
-                LibraryTile("Your music","Local files and downloads",null,Icons.Default.FolderOpen,collapsed,onFiles)
+                LibraryTile("Your music","Local files and downloads",null,Icons.Default.FolderOpen,collapsed,onFiles,compact=mode=="Compact")
             }
             items(playlists.filter{it.name.contains(filter,true)},key={it.id}) { playlist ->
-                LibraryTile(playlist.name,"Playlist · ${playlist.trackCount} songs",playlist.artworkUri,Icons.AutoMirrored.Filled.QueueMusic,collapsed){onPlaylist(playlist.id)}
+                LibraryTile(playlist.name,"Playlist · ${playlist.trackCount} songs",playlist.artworkUri,Icons.AutoMirrored.Filled.QueueMusic,collapsed,{onPlaylist(playlist.id)},compact=mode=="Compact")
             }
         }
         if(collapsed)IconButton(onClick={onTab(Tab.CREATE)}){Icon(Icons.Default.Add,"Create playlist")}
@@ -104,22 +130,24 @@ internal fun WindowsSidebar(
 }
 
 @Composable
-private fun LibraryTile(title:String,subtitle:String,art:String?,icon:ImageVector,collapsed:Boolean,onClick:()->Unit){
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).clickable(onClick=onClick).padding(5.dp),verticalAlignment=Alignment.CenterVertically){
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(5.dp)).background(C.SurfaceHigh),contentAlignment=Alignment.Center){
+private fun LibraryTile(title:String,subtitle:String,art:String?,icon:ImageVector,collapsed:Boolean,onClick:()->Unit,compact:Boolean=false){
+    val interaction=remember{MutableInteractionSource()}
+    val hover by interaction.collectIsHoveredAsState()
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).hoverable(interaction).background(if(hover)C.SurfaceHigh else C.Surface).clickable(onClick=onClick).padding(5.dp),verticalAlignment=Alignment.CenterVertically){
+        Box(Modifier.size(if(compact && !collapsed)32.dp else 48.dp).clip(RoundedCornerShape(5.dp)).background(C.SurfaceHigh),contentAlignment=Alignment.Center){
             if(art!=null)GroovioArtwork(model=art,contentDescription=null,contentScale=ContentScale.Crop,modifier=Modifier.fillMaxSize())
             else Icon(icon,title,tint=C.Accent)
         }
         if(!collapsed)Column(Modifier.weight(1f).padding(start=10.dp)){
             Text(title,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=14.sp,fontWeight=FontWeight.Medium)
-            Text(subtitle,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=12.sp,color=C.TextMuted)
+            if(!compact)Text(subtitle,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=12.sp,color=C.TextMuted)
         }
     }
 }
 
 @Composable
-internal fun WindowsRightPanel(panel:String,state:PlayerUiState,onClose:()->Unit,onPlayAt:(Int)->Unit,onOpen:()->Unit){
-    Column(Modifier.width(292.dp).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(C.Surface).padding(16.dp)){
+internal fun WindowsRightPanel(panel:String,state:PlayerUiState,width:Dp,onClose:()->Unit,onPlayAt:(Int)->Unit,onOpen:()->Unit){
+    Column(Modifier.width(width).fillMaxHeight().clip(RoundedCornerShape(8.dp)).background(C.Surface).padding(16.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){
             Text(if(panel=="queue")"Queue" else "Now playing",fontSize=18.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
             IconButton(onClick=onClose){Icon(Icons.Default.Close,"Close panel")}
@@ -152,6 +180,31 @@ internal fun WindowsRightPanel(panel:String,state:PlayerUiState,onClose:()->Unit
             }
         }
     }
+}
+
+@Composable
+private fun LibraryGridTile(title:String,art:String?,icon:ImageVector,onClick:()->Unit){
+    val interaction=remember{MutableInteractionSource()}
+    val hover by interaction.collectIsHoveredAsState()
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).hoverable(interaction).background(if(hover)C.SurfaceHigh else C.Surface).clickable(onClick=onClick).padding(6.dp)){
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(5.dp)).background(C.SurfaceHigh),contentAlignment=Alignment.Center){
+            if(art!=null)GroovioArtwork(art,null,Modifier.fillMaxSize(),ContentScale.Crop)
+            else Icon(icon,title,tint=C.Accent,modifier=Modifier.size(40.dp))
+        }
+        Text(title,fontWeight=FontWeight.SemiBold,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=8.dp))
+        Text("Playlist",fontSize=12.sp,color=C.TextMuted)
+    }
+}
+
+@Composable
+internal fun WindowsPanelSeparator(onDrag:(Float)->Unit){
+    val density=LocalDensity.current.density
+    val drag by rememberUpdatedState(onDrag)
+    val interaction=remember{MutableInteractionSource()}
+    val hover by interaction.collectIsHoveredAsState()
+    Box(Modifier.width(5.dp).fillMaxHeight().hoverable(interaction)
+        .background(if(hover)C.Accent.copy(alpha=.65f) else C.Background)
+        .pointerInput(density){detectHorizontalDragGestures{change,amount->change.consume();drag(amount/density)}})
 }
 
 @Composable

@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -161,6 +164,27 @@ fun SharedSearchScreen(
                 Text(if (!online || offlineOnly) "No saved songs found for “${state.query}”." else "No songs found for “${state.query}”.", color = GroovioColors.TextMuted)
             }
             else -> LazyColumn(Modifier.fillMaxSize()) {
+                if(desktop && state.results.isNotEmpty()) item {
+                    val top=state.results.first()
+                    BoxWithConstraints(Modifier.fillMaxWidth().padding(16.dp)){
+                        if(maxWidth>=560.dp) Row(horizontalArrangement=Arrangement.spacedBy(20.dp)){
+                            Column(Modifier.weight(.95f)){
+                                Text("Top result",fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(bottom=12.dp))
+                                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(GroovioColors.Surface).clickable{onPlay(state.results,0)}.padding(18.dp)){
+                                    GroovioArtwork(top.thumbnailUrl,null,Modifier.size(100.dp).clip(RoundedCornerShape(6.dp)),ContentScale.Crop)
+                                    Text(top.title,fontSize=25.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(top=16.dp))
+                                    Row(verticalAlignment=Alignment.CenterVertically){Text(top.artist.orEmpty(),color=GroovioColors.TextMuted,modifier=Modifier.weight(1f));IconButton(onClick={onPlay(state.results,0)}){Icon(Icons.Default.PlayArrow,"Play top result",tint=GroovioColors.Accent)}}
+                                }
+                            }
+                            Column(Modifier.weight(1.6f)){
+                                Text("Songs",fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(bottom=12.dp))
+                                state.results.take(5).forEachIndexed{index,track->
+                                    TrackRow(track,currentMediaId=="yt:${track.id}",onClick={onPlay(state.results,index)},onMore={onMore(onlineTrackEntity(track))})
+                                }
+                            }
+                        } else Text("Songs",fontSize=24.sp,fontWeight=FontWeight.Bold)
+                    }
+                }
                 if (state.playlists.isNotEmpty()) item {
                     Text("Playlists", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

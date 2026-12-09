@@ -1,6 +1,13 @@
 package com.groovio.app.ui.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -116,28 +123,29 @@ fun HomeScreen(
         add(Tile("local-files", "Your music", Icons.Default.FolderOpen, null, onClick = onOpenFiles))
         homeCollections.filter {
             HomeCardPolicy.visible(hiddenHomeCards, "quick", it.id)
-        }.take(5).forEach { c ->
+        }.take(7).forEach { c ->
             add(Tile("collection:${c.id}", c.title, Icons.AutoMirrored.Filled.QueueMusic, c.artworkUri,
                 artworkUris = c.tracks.mapNotNull { it.artworkUri }.distinct().take(4),
                 onLongClick = { onPlaylistLongPress(c, "quick") }) { onOpenCollection(c) })
         }
-        if (size < 6 && likedCount > 0 && none { it.key == "collection:liked" }) add(Tile("liked", "Liked songs", Icons.Default.Favorite, null, onClick = onOpenLiked))
+        if (size < 8 && likedCount > 0 && none { it.key == "collection:liked" }) add(Tile("liked", "Liked songs", Icons.Default.Favorite, null, onClick = onOpenLiked))
         playlists.filter { p ->
             homeCollections.none { it.playlistId == p.id } &&
                 HomeCardPolicy.visible(hiddenHomeCards, "quick", "playlist:${p.id}")
-        }.take(6 - size).forEach { p ->
+        }.take(8 - size).forEach { p ->
             val collection = com.groovio.app.data.RecentCollection(
                 "playlist:${p.id}", p.name, "Playlist", p.artworkUri, emptyList(), playlistId = p.id)
             add(Tile("p${p.id}", p.name, Icons.AutoMirrored.Filled.QueueMusic, p.artworkUri,
                 onLongClick = { onPlaylistLongPress(collection, "quick") }) { onOpenPlaylist(p.id) })
         }
-    }.take(6)
+    }.take(8)
 
     val desktop = LocalWindowsWide.current
     BoxWithConstraints(modifier.fillMaxSize()) {
     val columns = if(desktop) ((maxWidth.value - 32f + 12f) / 178f).toInt().coerceIn(2,9) else 2
+    val quickColumns=if(desktop && maxWidth>=760.dp)4 else 2
     val cardWidth = if(desktop) ((maxWidth.value - 32f - (columns-1)*12f)/columns).coerceIn(116f,208f).dp else 140.dp
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize().then(if(desktop)Modifier.background(Brush.verticalGradient(listOf(GroovioColors.Accent.copy(alpha=.28f),GroovioColors.Background),endY=460f)) else Modifier), contentPadding = PaddingValues(bottom = 16.dp)) {
         if(!desktop) item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -167,12 +175,12 @@ fun HomeScreen(
         if (firstRun) item { Welcome(onSearch, onOpenFiles, localFilesLabel) }
 
         // Two-column quick-access tiles.
-        tiles.chunked(if(desktop) columns.coerceAtMost(4) else 2).forEach { pair ->
+        tiles.chunked(quickColumns).forEach { pair ->
             item(key = pair.joinToString { it.key }) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     pair.forEach { QuickTile(it, Modifier.weight(1f)) }
-                    repeat((if(desktop) columns.coerceAtMost(4) else 2)-pair.size) { Spacer(Modifier.weight(1f)) }
+                    repeat((quickColumns)-pair.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -343,7 +351,9 @@ private fun SquareCard(
     onClick: () -> Unit,
 ) {
     val desktop = LocalWindowsWide.current
-    Column(Modifier.width(cardWidth).clip(RoundedCornerShape(10.dp)).background(if(desktop) GroovioColors.Surface else androidx.compose.ui.graphics.Color.Transparent).groovioCombinedClickable(onClickLabel = "Play $title", onLongClick = onLongClick, onClick = onClick).padding(if(desktop) 10.dp else 0.dp)) {
+    val hoverSource=androidx.compose.runtime.remember{MutableInteractionSource()}
+    val hovered by hoverSource.collectIsHoveredAsState()
+    Column(Modifier.width(cardWidth).clip(RoundedCornerShape(10.dp)).hoverable(hoverSource).background(if(desktop && hovered) GroovioColors.SurfaceHigh else Color.Transparent).groovioCombinedClickable(onClickLabel = "Play $title", onLongClick = onLongClick, onClick = onClick).padding(if(desktop) 10.dp else 0.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(6.dp)).background(GroovioColors.ArtworkFallback),
             contentAlignment = Alignment.Center) {
             if (artworkUris.size >= 4) {
@@ -361,10 +371,13 @@ private fun SquareCard(
             } else {
                 Icon(icon, contentDescription = null, tint = GroovioColors.Accent, modifier = Modifier.size(48.dp))
             }
+            if(desktop && (hovered || playing)) Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(48.dp).clip(CircleShape).background(GroovioColors.Accent).clickable(onClick=onClick),contentAlignment=Alignment.Center){
+                Icon(Icons.Default.PlayArrow,"Play $title",tint=GroovioColors.OnAccent,modifier=Modifier.size(28.dp))
+            }
         }
         Text(title, fontSize = if(desktop) 16.sp else 14.sp, fontWeight = FontWeight.Medium, maxLines = if(desktop) 2 else 1, overflow = TextOverflow.Ellipsis,
             color = if (playing) GroovioColors.Accent else GroovioColors.Text, modifier = Modifier.padding(top = 6.dp))
-        subtitle?.let { Text(it, color = GroovioColors.TextMuted, fontSize = if(desktop) 13.sp else 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        subtitle?.let { Text(it, color = GroovioColors.TextMuted, fontSize = if(desktop) 13.sp else 12.sp, maxLines = if(desktop)2 else 1, overflow = TextOverflow.Ellipsis) }
     }
 }
 

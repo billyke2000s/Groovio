@@ -17,10 +17,14 @@ object NativeUpdateGate {
     private val prepared=ConcurrentHashMap.newKeySet<String>()
     @Volatile internal var exitApplication:(()->Unit)?=null
     fun check(http:OkHttpClient):AvailableUpdate? {
+        // Experimental UI has no automatic release channel yet.
+        return null
+        /*
         val update=WindowsUpdates(http).latest()?:return null
         candidates[update.url]=update
         val tag="windows-native-${update.run}-${update.attempt}"
         return AvailableUpdate(tag,update.url,"https://github.com/billyke2000s/Groovio/releases/tag/$tag")
+        */
     }
     fun download(update:AvailableUpdate,http:OkHttpClient,dir:File,onProgress:(Float)->Unit):File {
         val verified=candidates[update.apkUrl]?:throw IOException("Windows release metadata must be checked first")

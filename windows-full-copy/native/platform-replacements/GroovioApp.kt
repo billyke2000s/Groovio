@@ -111,6 +111,9 @@ fun GroovioApp(
     val positionState = vm.positionMs.collectAsStateWithLifecycle(initialValue = 0L)
     val searchInput by searchVm.input.collectAsStateWithLifecycle()
     var rightPanel by rememberSaveable { mutableStateOf("none") }
+    var libraryWidth by rememberSaveable { mutableStateOf(300f) }
+    var detailsWidth by rememberSaveable { mutableStateOf(320f) }
+    var libraryCollapsed by rememberSaveable { mutableStateOf(false) }
     val isFavourite by vm.isFavourite.collectAsStateWithLifecycle()
     val playlists by vm.playlists.collectAsStateWithLifecycle()
     val spotifyImport by vm.spotifyImport.collectAsStateWithLifecycle()
@@ -188,8 +191,11 @@ fun GroovioApp(
     val route by nav.currentBackStackEntryAsState()
     val currentRoute = route?.destination?.route ?: Routes.TABS
     BoxWithConstraints(Modifier.fillMaxSize().background(GroovioColors.Background)) {
-        val wide = maxWidth >= 860.dp
-        val showRight = wide && maxWidth >= 1180.dp && rightPanel != "none" && currentRoute != Routes.PLAYER
+        val windowWidth = maxWidth
+        val wide = windowWidth >= 860.dp
+        val canShowDetails = windowWidth >= 1180.dp
+        val compactLibrary = libraryCollapsed || windowWidth < 950.dp
+        val showRight = wide && canShowDetails && rightPanel != "none" && currentRoute != Routes.PLAYER
         CompositionLocalProvider(LocalWindowsWide provides wide) {
         Column(Modifier.fillMaxSize()) {
         if(wide) WindowsTopBar(searchInput,currentRoute == Routes.SEARCH,
@@ -209,6 +215,8 @@ fun GroovioApp(
                 playlists = playlists,
                 onLiked = { nav.popBackStack(Routes.TABS,inclusive=false);details.clear();tab=Tab.LIBRARY;libraryView=LibraryView.LIKED },
                 likedCount=liked.size,
+                width=if(compactLibrary)85.dp else libraryWidth.coerceIn(280f,(windowWidth.value*.28f).coerceAtLeast(280f)).dp,
+                collapsed=compactLibrary,onCollapse={libraryCollapsed=!libraryCollapsed},
                 onTab = { t ->
                     nav.popBackStack(Routes.TABS, inclusive = false)
                     selectTab(t)
@@ -225,6 +233,7 @@ fun GroovioApp(
                 onBack = { if(currentRoute != Routes.TABS) nav.popBackStack() else if(details.isNotEmpty()) details.removeAt(details.lastIndex) },
                 canGoBack = currentRoute != Routes.TABS || details.isNotEmpty(),
             )
+            if(wide && !compactLibrary) WindowsPanelSeparator { change -> libraryWidth=(libraryWidth+change).coerceIn(280f,(windowWidth.value*.28f).coerceAtLeast(280f)) }
             Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(if(wide)8.dp else 0.dp)).background(GroovioColors.Background)) {
     NavHost(
         navController = nav,
@@ -518,18 +527,21 @@ fun GroovioApp(
     }
 
             }
-            if(showRight) WindowsRightPanel(rightPanel,state,onClose={rightPanel="none"},onPlayAt=vm::playAt,onOpen={nav.navigate(Routes.PLAYER){launchSingleTop=true}})
+            if(showRight) {
+                WindowsPanelSeparator { change -> detailsWidth=(detailsWidth-change).coerceIn(windowWidth.value*.23f,windowWidth.value*.30f) }
+                WindowsRightPanel(rightPanel,state,width=detailsWidth.coerceIn(windowWidth.value*.23f,windowWidth.value*.30f).dp,onClose={rightPanel="none"},onPlayAt=vm::playAt,onOpen={nav.navigate(Routes.PLAYER){launchSingleTop=true}})
+            }
         }
         if(wide && currentRoute != Routes.PLAYER) WindowsPlaybackBar(
             state = state, position = positionState.value, favourite = isFavourite,
             volume = vm.desktopVolume.collectAsStateWithLifecycle().value, onVolume=vm::setDesktopVolume,
             activePanel=rightPanel,
-            onNowPlaying={ if(maxWidth>=1180.dp) rightPanel=if(rightPanel=="playing")"none" else "playing" else nav.navigate(Routes.PLAYER){launchSingleTop=true} },
+            onNowPlaying={ if(canShowDetails) rightPanel=if(rightPanel=="playing")"none" else "playing" else nav.navigate(Routes.PLAYER){launchSingleTop=true} },
             onOpen = { if(state.hasItem) nav.navigate(Routes.PLAYER) { launchSingleTop = true } },
             onPlay = vm::togglePlay, onNext = vm::next, onPrevious = vm::previous,
             onSeek = vm::seekTo, onShuffle = vm::toggleShuffle, onRepeat = vm::cycleRepeat,
             onFavourite = vm::toggleFavourite,
-            onQueue = { if(maxWidth>=1180.dp)rightPanel=if(rightPanel=="queue")"none" else "queue" else nav.navigate(Routes.QUEUE) { launchSingleTop = true } },
+            onQueue = { if(canShowDetails)rightPanel=if(rightPanel=="queue")"none" else "queue" else nav.navigate(Routes.QUEUE) { launchSingleTop = true } },
         )
         }
         }

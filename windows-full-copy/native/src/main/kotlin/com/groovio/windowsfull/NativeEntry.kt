@@ -52,8 +52,8 @@ fun main(args:Array<String>) {
         try{WindowsUpdateInstaller.apply(args.drop(1))}catch(e:Throwable){NativeUpdateLog.error(e);kotlin.system.exitProcess(1)}
         return
     }
-    if(!smoke && !postUpdate && "--no-redirect" !in args && WindowsUpdateInstaller.redirect())return
-    val logRoot=File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"),"Groovio/native/logs").apply{mkdirs()}
+    // Experimental build never redirects to the regular Windows installation.
+    val logRoot=File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"),"Groovio/reference-experimental/logs").apply{mkdirs()}
     val log=File(logRoot,if(smoke)"smoke-startup.log" else "startup.log")
     log.writeText("Original-source Windows startup\n")
     fun note(value:String){synchronized(log){log.appendText(value+"\n")}}
@@ -96,7 +96,7 @@ fun main(args:Array<String>) {
                 NativeUpdateGate.exitApplication={exitApplication()}
                 onDispose{NativeUpdateGate.exitApplication=null}
             }
-            Window(onCloseRequest={exitApplication()},title="Groovio",state=rememberWindowState(width=1200.dp,height=800.dp),onPreviewKeyEvent={
+            Window(onCloseRequest={exitApplication()},title="Groovio Experimental",state=rememberWindowState(width=1200.dp,height=800.dp),onPreviewKeyEvent={
                 if(it.type==KeyEventType.KeyDown && it.key==Key.Escape)back.back() else false
             }) {
                 DisposableEffect(window) {
