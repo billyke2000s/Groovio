@@ -153,12 +153,53 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Rename-Item "$out/Groovio-Windows-x64-Setup.exe" 'Groovio-Native-Windows-x64-Setup.exe'
           Compress-Archive -Path native-package/Groovio -DestinationPath "$out/Groovio-Native-Windows-x64-update.zip"
-          $setup = Join-Path $out 'Groovio-Native-Windows-x64-Setup.exe'
+      - name: Verify installation and upgrade without reboot, including a locked old runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Resolve-Path 'native-out/Groovio-Native-Windows-x64-Setup.exe').Path
           $dir = Join-Path $env:RUNNER_TEMP 'Groovio-native-install-test'
-          $params = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/RESTARTEXITCODE=77',"/DIR=`"$dir`"")
-          $process = Start-Process $setup -ArgumentList $params -PassThru
-          if (!$process.WaitForExit(180000)) { $process.Kill(); throw 'Installer timed out' }
-          if ($process.ExitCode -ne 0) { throw "Installer failed or requested a restart: $($process.ExitCode)" }
+          $logs = (New-Item -ItemType Directory -Force 'native-install-diagnostics').FullName
+          function Install-Groovio($name) {
+            $log = Join-Path $logs "$name.log"
+            $params = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/RESTARTEXITCODE=77',"/DIR=`"$dir`"","/LOG=`"$log`"")
+            $process = Start-Process $setup -ArgumentList $params -PassThru
+            if (!$process.WaitForExit(240000)) { $process.Kill(); throw 'Installer timed out' }
+            if (!(Test-Path $log)) { throw 'Setup log missing' }
+            if ($process.ExitCode -ne 0) {
+              Get-Content $log -Tail 100
+              throw "Installer failed or requested a system restart: $($process.ExitCode)"
+            }
+            if (Select-String -Path $log -Pattern 'Need to restart Windows\? Yes','restart is required','queued to be replaced on the next restart' -Quiet) {
+              throw 'Setup log indicates reboot required'
+            }
+          }
+          Install-Groovio 'first-install'
+          $first = @(Get-ChildItem "$dir/images" -Directory)
+          if ($first.Count -ne 1) { throw 'First installed version missing' }
+          $jar = @(Get-ChildItem "$($first[0].FullName)/app" -Filter 'groovio-original-native*.jar')
+          if ($jar.Count -ne 1) { throw 'Installed application JAR missing or ambiguous' }
+          $oldHash = (Get-FileHash $jar[0].FullName -Algorithm SHA256).Hash
+          $locked = [System.IO.File]::Open($jar[0].FullName,[System.IO.FileMode]::Open,[System.IO.FileAccess]::Read,[System.IO.FileShare]::None)
+          try { Install-Groovio 'reinstall-with-locked-old-file' } finally { $locked.Dispose() }
+          if ((Get-FileHash $jar[0].FullName -Algorithm SHA256).Hash -ne $oldHash) { throw 'Previous installation was modified' }
+          $images = @(Get-ChildItem "$dir/images" -Directory)
+          if ($images.Count -ne 2) { throw 'Reinstallation did not stage a separate version' }
+          $new = $images | Where-Object { $_.FullName -ne $first[0].FullName } | Select-Object -First 1
+          $exe = Join-Path $new.FullName 'Groovio.exe'
+          $app = Start-Process $exe -ArgumentList '--ui-smoke-test' -PassThru
+          if (!$app.WaitForExit(60000)) { $app.Kill(); throw 'Installed Groovio startup timed out' }
+          $log = Join-Path $env:LOCALAPPDATA 'Groovio/native/logs/smoke-startup.log'
+          if ($app.ExitCode -ne 0 -or !(Test-Path $log) -or !(Select-String -Path $log -Pattern 'PASS: direct Windows host' -Quiet)) {
+            if (Test-Path $log) { Get-Content $log }
+            throw 'Installed Groovio did not pass startup verification'
+          }
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: native-install-diagnostics
+          path: native-install-diagnostics/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v6
         with:
           name: Groovio-Native-Windows-Installer

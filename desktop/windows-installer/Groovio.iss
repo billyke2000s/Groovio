@@ -19,6 +19,8 @@ DefaultDirName={localappdata}\Groovio\Installed
 DefaultGroupName=Groovio
 DisableProgramGroupPage=yes
 DisableDirPage=yes
+; Never inherit an older install directory from the registry.
+UsePreviousAppDir=no
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -60,10 +62,21 @@ var
 function InitializeSetup(): Boolean;
 begin
   ImageSuffix := '{#AppVersion}-' + GetDateTimeString('yyyymmddhhnnss', '-', '-') + '-' + IntToStr(Random(1000000000));
+  Log('Groovio uses a new application image for this installation: ' + ImageSuffix);
   Result := True;
 end;
 
 function ImageDir(Param: String): String;
 begin
   Result := ExpandConstant('{app}') + '\images\' + ImageSuffix;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  { Refuse a destination collision instead of overwriting files in use. }
+  NeedsRestart := False;
+  if DirExists(ImageDir('')) then
+    Result := 'The new Groovio installation directory already exists. Close Setup and open it again.'
+  else
+    Result := '';
 end;
