@@ -1,0 +1,140 @@
+name: Windows actual uploaded React UI experimental
+on:
+  push:
+    branches: [windows-reference-experimental]
+    paths: ['react-experimental/**', '.github/workflows/windows-react-experimental.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Restore exact uploaded UI source tree
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          git clone --no-checkout https://github.com/francoborrelli/spotify-react-web-client.git supplied-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C supplied-ui checkout --detach c48ed78d30697e8ab5c1aa327ed84859f966e761
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python react-experimental/prepare-ui.py supplied-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force supplied-ui/public/fonts | Out-Null
+          $font = 'supplied-ui/public/fonts/Figtree.ttf'
+          Invoke-WebRequest 'https://raw.githubusercontent.com/google/fonts/main/ofl/figtree/Figtree%5Bwght%5D.ttf' -OutFile $font
+          if ((git hash-object --no-filters $font).Trim() -ne '579e2ab5f30beb21cd0b618dd0796b0fce0eff8e') { throw 'Figtree hash mismatch' }
+          Invoke-WebRequest 'https://raw.githubusercontent.com/google/fonts/main/ofl/figtree/OFL.txt' -OutFile 'supplied-ui/public/fonts/OFL.txt'
+          if ((git hash-object --no-filters 'supplied-ui/public/fonts/OFL.txt').Trim() -ne '80b12bb3d0c0942676657ef6d125daf4a1e1346d') { throw 'Figtree license mismatch' }
+      - name: Build original React components with Groovio colours
+        shell: pwsh
+        working-directory: supplied-ui
+        run: |
+          $ErrorActionPreference='Stop'
+          corepack enable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          corepack yarn install --immutable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          corepack yarn exec tsc --noEmit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          corepack yarn exec vite build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile proven native playback backend with local React API
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          git worktree add --detach native-backend 04d13b2f8c3f140219d37064c596fa14eda5cfa9
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python react-experimental/prepare-backend.py native-backend
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item react-experimental/ReactBackend.kt native-backend/windows-full-copy/native/src/main/kotlin/com/groovio/windowsfull/ReactBackend.kt
+          Push-Location native-backend
+          .\gradlew.bat -p windows-full-copy/native installDist --stacktrace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+      - name: Prepare isolated Windows application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $payload = (New-Item -ItemType Directory -Force react-experimental/desktop/payload).FullName
+          Copy-Item native-backend/windows-full-copy/native/build/install/groovio-original-native/lib "$payload/lib" -Recurse
+          Copy-Item supplied-ui/build "$payload/ui" -Recurse
+          Copy-Item supplied-ui/LICENSE "$payload/Reference-UI-LICENSE.txt"
+          Copy-Item LICENSE "$payload/Groovio-LICENSE.txt"
+          jlink --add-modules java.se,jdk.httpserver,jdk.unsupported,jdk.unsupported.desktop,jdk.crypto.ec,jdk.localedata,jdk.management,jdk.zipfs --output "$payload/runtime"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Invoke-WebRequest 'https://downloads.videolan.org/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.zip' -OutFile vlc.zip
+          if ((Get-FileHash vlc.zip -Algorithm SHA256).Hash -ne 'fcf30850371ad10c9373cc4f0f4501e7dee49e3e9ae9f20c72fb2661a1ca6323') { throw 'VLC checksum mismatch' }
+          Expand-Archive vlc.zip vlc-extracted
+          $vlc = Get-ChildItem vlc-extracted -Recurse -Filter libvlc.dll | Select-Object -First 1
+          Copy-Item $vlc.Directory.FullName "$payload/vlc" -Recurse
+          Push-Location react-experimental/desktop
+          npm install --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run pack
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+      - name: Verify actual React layout and coral theme at startup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $exe = (Resolve-Path 'react-experimental/desktop/dist/win-unpacked/Groovio.exe').Path
+          $process = Start-Process $exe -ArgumentList '--ui-smoke-test' -PassThru
+          if (!$process.WaitForExit(90000)) { $process.Kill(); throw 'React startup timed out' }
+          if ($process.ExitCode -ne 0) { throw "React startup failed: $($process.ExitCode)" }
+          $dir = Join-Path $env:APPDATA 'Groovio React Experimental'
+          $report = Get-Content (Join-Path $dir 'react-smoke.json') -Raw | ConvertFrom-Json
+          if (!$report.layout -or !$report.navigation -or !$report.footer -or $report.color -ne 'rgb(15, 17, 21)') { throw 'Original uploaded layout or Groovio colours missing' }
+          Copy-Item (Join-Path $dir 'react-smoke.png') .
+          Copy-Item (Join-Path $dir 'react-smoke.json') .
+      - name: Build experimental no-reboot setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $image=(Resolve-Path 'react-experimental/desktop/dist/win-unpacked').Path
+          $payload=(Resolve-Path 'react-experimental/desktop/payload').Path
+          $icon=Join-Path $PWD 'groovio.ico'
+          java -cp "$payload/lib/*" com.groovio.windowsfull.NativeEntryKt --write-windows-icon $icon
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:GH_TOKEN='${{ github.token }}'
+          & desktop/windows-installer/prepare-original-artwork.ps1 -OutputDirectory wizard-art
+          Remove-Item Env:GH_TOKEN
+          $large=(Resolve-Path 'wizard-art/wizard-large.bmp').Path
+          $small=(Resolve-Path 'wizard-art/wizard-small.bmp').Path
+          $out=(New-Item -ItemType Directory -Force react-out).FullName
+          $iss=(Get-Content desktop/windows-installer/Groovio.iss -Raw).Replace('875B9D9B-1B25-4AA6-9B6A-6433FC9DA3BC','B574DF16-516C-4381-9D49-D7BC5A64ED90').Replace('AppName=Groovio','AppName=Groovio React Experimental').Replace('Groovio\Installed','Groovio\ReactExperimentalInstalled').Replace('{userprograms}\Groovio','{userprograms}\Groovio React Experimental').Replace('{userdesktop}\Groovio','{userdesktop}\Groovio React Experimental')
+          Set-Content experimental.iss $iss
+          $iscc=Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          & $iscc "/DAppVersion=0.1.$env:GITHUB_RUN_NUMBER" "/DImageSource=$image" "/DAppIcon=$icon" "/DWizardLarge=$large" "/DWizardSmall=$small" "/O$out" experimental.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Rename-Item "$out/Groovio-Windows-x64-Setup.exe" 'Groovio-React-Experimental-Setup.exe'
+          $setup = Join-Path $out 'Groovio-React-Experimental-Setup.exe'
+          $proc=Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/RESTARTEXITCODE=77' -PassThru
+          if (!$proc.WaitForExit(240000)) { $proc.Kill(); throw 'Installer timed out' }
+          if ($proc.ExitCode -ne 0) { throw "Installer failed or requested restart: $($proc.ExitCode)" }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Groovio-React-Experimental-Installer
+          path: react-out/*.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: React-startup-diagnostics
+          path: |
+            react-smoke.json
+            react-smoke.png
+          if-no-files-found: ignore
