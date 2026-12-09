@@ -5,6 +5,7 @@ on:
     paths:
       - 'app/**'
       - 'windows-full-copy/native/**'
+      - 'desktop/windows-installer/**'
       - '.github/workflows/windows-native-adaptation.yml'
   workflow_dispatch:
     inputs:
@@ -14,6 +15,7 @@ on:
         default: false
 permissions:
   contents: read
+  actions: read
 jobs:
   backend:
     runs-on: windows-2022
@@ -108,8 +110,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Original Windows icon generation failed' }
           $icon = (Resolve-Path $iconPath).Path
           $wizardDir = Join-Path $PWD 'windows-full-copy/native/build/wizard-art'
-          & desktop/windows-installer/prepare-wix-artwork.ps1 -OutputDirectory $wizardDir
-          Copy-Item (Join-Path $wizardDir 'source') (Join-Path $inputDir 'WixUI-Artwork-Source') -Recurse
+          $env:GH_TOKEN = '${{ github.token }}'
+          & desktop/windows-installer/prepare-original-artwork.ps1 -OutputDirectory $wizardDir
+          Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+          Copy-Item (Join-Path $wizardDir 'source') (Join-Path $inputDir 'Original-Installer-Artwork') -Recurse
           foreach ($file in @('wizard-large.bmp','wizard-small.bmp')) {
             if (!(Test-Path (Join-Path $wizardDir $file))) { throw "Missing installer artwork: $file" }
           }
