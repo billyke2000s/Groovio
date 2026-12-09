@@ -16,7 +16,7 @@ val prepareOriginal by tasks.registering(Sync::class) {
         // Only the isolated backend test target has a filter. The actual application
         // target always compiles ALL original Kotlin/Java sources, including GroovioApp.
         if (backendVerification) include(
-            "com/groovio/app/data/**", "com/groovio/app/online/**",
+            "com/groovio/app/data/**", "com/groovio/app/online/**", "com/groovio/app/update/AvailableUpdate.kt",
             "com/groovio/app/spoken/SpokenModels.kt", "com/groovio/app/spoken/SpokenStore.kt",
             "com/groovio/app/ui/home/PersonalMixes.kt", "com/groovio/app/ui/home/MixSelection.kt",
             "com/groovio/app/ui/home/HomeCardVisibility.kt", "com/groovio/app/ui/home/HomeCardPolicy.kt",
@@ -40,13 +40,28 @@ val prepareOriginal by tasks.registering(Sync::class) {
             "                .setQueryCoroutineContext(kotlinx.coroutines.Dispatchers.IO).build()")
             .replace("AS last", "AS last_played").replace("h.last", "h.last_played"))
         if(!backendVerification) {
-            // Block the original APK update path until the native channel has its own verified releases.
-            // Preserve the original check implementation in the generated source; only dispatch changes.
-            val checker=staged.get().file("com/groovio/app/update/UpdateChecker.kt").asFile
-            val code=checker.readText()
-            val signature="    fun check(): AvailableUpdate? {"
-            check(code.contains(signature))
-            checker.writeText(code.replace(signature,signature+"\n        com.groovio.windowsfull.NativeUpdateGate.requireWindowsChannel()"))
+            // Change only the platform entry points in the generated copy.
+            // The original Android updater implementation is retained in the APK project.
+            fun patch(path:String,replacements:List<Pair<String,String>>) {
+                val file=staged.get().file(path).asFile
+                var text=file.readText()
+                replacements.forEach { (old,new) ->
+                    check(text.contains(old)) { "Windows platform update entry changed: "+path }
+                    text=text.replace(old,new)
+                }
+                file.writeText(text)
+            }
+            val gate="com.groovio.windowsfull.NativeUpdateGate"
+            patch("com/groovio/app/update/UpdateChecker.kt",listOf(
+                "    fun check(): AvailableUpdate? {" to "    fun check(): AvailableUpdate? {\n        if ($gate.enabled) return $gate.check(client)"
+            ))
+            patch("com/groovio/app/update/UpdateInstaller.kt",listOf(
+                "        dir.mkdirs()" to "        if ($gate.enabled) return@withContext $gate.download(update,http,dir) { progress -> coroutineContext.ensureActive();onProgress(progress) }\n        dir.mkdirs()",
+                "    suspend fun prepareUpdate(file: File): String {" to "    suspend fun prepareUpdate(file: File): String {\n        if ($gate.enabled) {\n            withContext(Dispatchers.IO) { $gate.verifyDownloaded(file) }\n            val backup = UpdateSafety.saveLibraryBackup(context)\n            $gate.backupCompleted(file)\n            return backup\n        }",
+                "        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()" to "        $gate.enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()",
+                "    fun openInstallPermission() {" to "    fun openInstallPermission() {\n        if ($gate.enabled) return",
+                "    fun install(file: File) {" to "    fun install(file: File) {\n        if ($gate.enabled) { $gate.install(file);return }"
+            ))
         }
         val sourceFiles = fileTree(originalApp.resolve("java")).matching { include("**/*.kt", "**/*.java") }.files
         if (!backendVerification) {
@@ -54,7 +69,7 @@ val prepareOriginal by tasks.registering(Sync::class) {
             check(copied.size == sourceFiles.size) { "Full source input is incomplete" }
             sourceFiles.forEach { source ->
                 val relative = source.relativeTo(originalApp.resolve("java")).invariantSeparatorsPath
-                if (relative !in setOf("com/groovio/app/data/LibraryDatabase.kt","com/groovio/app/update/UpdateChecker.kt")) {
+                if (relative !in setOf("com/groovio/app/data/LibraryDatabase.kt","com/groovio/app/update/UpdateChecker.kt","com/groovio/app/update/UpdateInstaller.kt")) {
                     check(source.readBytes().contentEquals(staged.get().file(relative).asFile.readBytes())) {
                         "Unexpected source change: $relative"
                     }
@@ -109,9 +124,16 @@ ksp {
 }
 val nativeVersion by tasks.registering {
     val version = providers.environmentVariable("GITHUB_RUN_NUMBER").orElse("0")
+    val runId=providers.environmentVariable("GITHUB_RUN_ID").orElse("0")
+    val attempt=providers.environmentVariable("GITHUB_RUN_ATTEMPT").orElse("0")
+    inputs.property("runId",runId)
+    inputs.property("attempt",attempt)
     inputs.property("version",version)
     outputs.dir(layout.buildDirectory.dir("native-version"))
-    doLast { layout.buildDirectory.file("native-version/windows-native-version.txt").get().asFile.apply { parentFile.mkdirs();writeText("0.1."+version.get()) } }
+    doLast {
+        layout.buildDirectory.file("native-version/windows-native-version.txt").get().asFile.apply { parentFile.mkdirs();writeText("0.1."+version.get()) }
+        layout.buildDirectory.file("native-version/windows-build.txt").get().asFile.writeText(runId.get()+":"+attempt.get())
+    }
 }
 tasks.named("processResources") { dependsOn(nativeVersion) }
 application {

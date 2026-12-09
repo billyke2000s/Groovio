@@ -37,6 +37,8 @@ class ContentResolver(private val context:Context) {
     private val selections=mutableMapOf<String,Selection>()
     private data class Pending(val file:File,val target:File,val values:Map<String,Any>)
     private val pending=mutableMapOf<Long,Pending>()
+    private val pendingBackups=mutableMapOf<String,Pending>()
+    private val backupBase=MediaStore.Downloads.EXTERNAL_CONTENT_URI.toString()
     private val root get()=context.musicRoot.canonicalFile
     private val extensions=setOf("mp3","m4a","aac","ogg","opus","flac","wav","webm","mp4")
     @Synchronized fun grantSelectedFile(file:File,writable:Boolean=false):Uri {
@@ -86,11 +88,24 @@ class ContentResolver(private val context:Context) {
     @Synchronized fun openInputStream(uri:Uri):InputStream?=readableFile(uri)?.inputStream()
     @Synchronized fun openOutputStream(uri:Uri,mode:String="w"):OutputStream? {
         require(mode=="w")
+        pendingBackups[uri.toString()]?.let{return it.file.outputStream()}
         val key=uri.toString().takeIf {it.startsWith("$base/")}?.removePrefix("$base/")?.toLongOrNull()
         if(key!=null)return pending[key]?.file?.outputStream()
         return selections[uri.toString()]?.takeIf{it.writable}?.file?.outputStream()
     }
     @Synchronized fun insert(uri:Uri,values:ContentValues):Uri? {
+        if(uri.toString()==backupBase) {
+            if(values.values["relative_path"]!="Downloads/Groovio/" || values.values["mime_type"]!="application/json" || values.values["is_pending"]!=1)return null
+            val name=values.values["_display_name"] as? String ?: return null
+            require(name.matches(Regex("groovio-library-[0-9-]+[.]json")))
+            val folder=context.backupRoot.canonicalFile.apply{mkdirs()}
+            val target=File(folder,name)
+            require(!target.exists() && pendingBackups.values.none{it.target==target}){"Backup filename already exists"}
+            val temp=Files.createTempFile(folder.toPath(),".groovio-",".part").toFile()
+            val key="$backupBase/${UUID.randomUUID()}"
+            pendingBackups[key]=Pending(temp,target,values.values.toMap())
+            return Uri.parse(key)
+        }
         if(uri.toString()!=base || values.values["relative_path"]!="Music/Groovio/" || values.values["is_pending"]!=1)return null
         val raw=values.values["_display_name"] as? String ?: return null
         // Windows reserved names and path syntax must never become a file outside Music/Groovio.
@@ -109,6 +124,12 @@ class ContentResolver(private val context:Context) {
         return ContentUris.withAppendedId(uri,key)
     }
     @Synchronized fun update(uri:Uri,values:ContentValues,selection:String?,args:Array<String>?):Int {
+        pendingBackups[uri.toString()]?.let{item->
+            if(values.values["is_pending"]!=0 || item.file.length()==0L)return 0
+            Files.move(item.file.toPath(),item.target.toPath())
+            pendingBackups.remove(uri.toString())
+            return 1
+        }
         val key=uri.toString().takeIf{it.startsWith("$base/")}?.removePrefix("$base/")?.toLongOrNull() ?: return 0
         val item=pending[key] ?: return 0
         if(values.values["is_pending"]!=0 || item.file.length()==0L)return 0
@@ -120,6 +141,7 @@ class ContentResolver(private val context:Context) {
         return 1
     }
     @Synchronized fun delete(uri:Uri,selection:String?,args:Array<String>?):Int {
+        pendingBackups.remove(uri.toString())?.let{return if(it.file.delete())1 else 0}
         // Only rollback of our own pending import/export is implemented, not general deletion.
         val key=uri.toString().takeIf{it.startsWith("$base/")}?.removePrefix("$base/")?.toLongOrNull() ?: return 0
         val item=pending.remove(key) ?: return 0

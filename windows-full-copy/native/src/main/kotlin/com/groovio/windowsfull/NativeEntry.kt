@@ -40,6 +40,12 @@ import kotlinx.coroutines.cancel
 fun main(args:Array<String>) {
     System.setProperty("kotlinx.coroutines.fast.service.loader","false")
     val smoke="--ui-smoke-test" in args
+    val postUpdate="--post-update" in args
+    if(args.firstOrNull()=="--apply-update"){
+        try{WindowsUpdateInstaller.apply(args.drop(1))}catch(e:Throwable){NativeUpdateLog.error(e);kotlin.system.exitProcess(1)}
+        return
+    }
+    if(!smoke && !postUpdate && "--no-redirect" !in args && WindowsUpdateInstaller.redirect())return
     val logRoot=File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"),"Groovio/native/logs").apply{mkdirs()}
     val log=File(logRoot,if(smoke)"smoke-startup.log" else "startup.log")
     log.writeText("Original-source Windows startup\n")
@@ -62,8 +68,9 @@ fun main(args:Array<String>) {
     note("Original GroovioApplication.onCreate completed")
     val activity=MainActivity()
     activity.attach(app)
-    if(!smoke && args.isNotEmpty()) activity.intent=android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-        type="text/plain";putExtra(android.content.Intent.EXTRA_TEXT,args.joinToString(" ").take(2000))
+    val sharedArgs=args.filterNot{it=="--post-update" || it=="--no-redirect"}
+    if(!smoke && sharedArgs.isNotEmpty()) activity.intent=android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type="text/plain";putExtra(android.content.Intent.EXTRA_TEXT,sharedArgs.joinToString(" ").take(2000))
     }
     activity.onCreate(null)
     val root=checkNotNull(activity.content){"Original MainActivity did not install content"}
@@ -80,6 +87,10 @@ fun main(args:Array<String>) {
     val back=BackStack()
     try {
         application {
+            DisposableEffect(Unit){
+                NativeUpdateGate.exitApplication={exitApplication()}
+                onDispose{NativeUpdateGate.exitApplication=null}
+            }
             Window(onCloseRequest={exitApplication()},title="Groovio",state=rememberWindowState(width=500.dp,height=820.dp),onPreviewKeyEvent={
                 if(it.type==KeyEventType.KeyDown && it.key==Key.Escape)back.back() else false
             }) {
@@ -96,6 +107,15 @@ fun main(args:Array<String>) {
                         val orientation=if(maxWidth>maxHeight)Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
                         CompositionLocalProvider(LocalConfiguration provides Configuration(orientation)) {
                             root()
+                            if(postUpdate){
+                                val vm:PlayerViewModel=viewModel()
+                                LaunchedEffect(Unit){
+                                    withTimeout(30_000){vm.state.first{if(it.error!=null)error(it.error!!);it.connected}}
+                                    delay(1000)
+                                    check(window.isShowing)
+                                    WindowsUpdateInstaller.signalReady()
+                                }
+                            }
                             if(smoke){
                                 val vm:PlayerViewModel=viewModel()
                                 LaunchedEffect(Unit){

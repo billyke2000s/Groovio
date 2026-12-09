@@ -7,6 +7,11 @@ on:
       - 'windows-full-copy/native/**'
       - '.github/workflows/windows-native-adaptation.yml'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a separate native Windows preview after all tests pass'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -131,6 +136,7 @@ jobs:
           & $iscc "/DAppVersion=0.1.$env:GITHUB_RUN_NUMBER" "/DImageSource=$image" "/DAppIcon=$icon" "/O$out" native-installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Rename-Item "$out/Groovio-Windows-x64-Setup.exe" 'Groovio-Native-Windows-x64-Setup.exe'
+          Compress-Archive -Path native-package/Groovio -DestinationPath "$out/Groovio-Native-Windows-x64-update.zip"
           $setup = Join-Path $out 'Groovio-Native-Windows-x64-Setup.exe'
           $dir = Join-Path $env:RUNNER_TEMP 'Groovio-native-install-test'
           $params = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/RESTARTEXITCODE=77',"/DIR=`"$dir`"")
@@ -143,15 +149,46 @@ jobs:
           path: native-out/Groovio-Native-Windows-x64-Setup.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v6
+        with:
+          name: Groovio-Native-Windows-Update
+          path: native-out/Groovio-Native-Windows-x64-update.zip
+          if-no-files-found: error
+      - name: Collect native startup diagnostics
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force native-diagnostics | Out-Null
+          $source = Join-Path $env:LOCALAPPDATA 'Groovio/native/logs'
+          if (Test-Path $source) { Copy-Item "$source/*" native-diagnostics/ -ErrorAction SilentlyContinue }
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: original-native-startup-diagnostics
-          path: |
-            ${{ env.LOCALAPPDATA }}/Groovio/native/logs/smoke-startup.log
-            ${{ env.LOCALAPPDATA }}/Groovio/native/logs/original-ui-smoke.png
+          path: native-diagnostics/
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: full-native-compiler-diagnostics
           path: full-native-compiler.log
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: [backend, full-native]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: Groovio-Native-Windows-Installer
+          path: out
+      - uses: actions/download-artifact@v7
+        with:
+          name: Groovio-Native-Windows-Update
+          path: out
+      - name: Publish explicitly requested Windows preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="windows-native-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" out/Groovio-Native-Windows-x64-Setup.exe out/Groovio-Native-Windows-x64-update.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Groovio original-source Windows preview" --notes "Native Windows installer. Original Android source, native JVM and VLC, per-user installation, no MSI or system restart. Original UI startup and local audio playback tested; online media provider behavior and optional platform-specific features are not fully verified. Separate Windows preview; Android release channels are untouched."
