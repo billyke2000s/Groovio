@@ -58,20 +58,20 @@ internal class WindowsWorkspace(
     fun handleKey(event: KeyEvent): Boolean {
         if (event.id != KeyEvent.KEY_PRESSED) return false
         val nav = keyboardNavigation ?: return false
-        if (event.isAltPressed && event.keyCode == KeyEvent.VK_LEFT) {
+        if (event.isAltDown && event.keyCode == KeyEvent.VK_LEFT) {
             val back = nav.back ?: return false
             back()
             return true
         }
-        if (!event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return false
+        if (!event.isControlDown || event.isAltDown || event.isMetaDown) return false
         when (event.keyCode) {
             KeyEvent.VK_K -> nav.open(WorkspacePage.SEARCH)
             KeyEvent.VK_1 -> nav.open(WorkspacePage.HOME)
             KeyEvent.VK_2 -> nav.open(WorkspacePage.LIBRARY)
             KeyEvent.VK_COMMA -> nav.open(WorkspacePage.SETTINGS)
             KeyEvent.VK_O -> nav.open(WorkspacePage.FILES)
-            KeyEvent.VK_P -> if (event.isShiftPressed) nav.open(WorkspacePage.PLAYER) else return false
-            KeyEvent.VK_Q -> if (event.isShiftPressed) nav.open(WorkspacePage.QUEUE) else return false
+            KeyEvent.VK_P -> if (event.isShiftDown) nav.open(WorkspacePage.PLAYER) else return false
+            KeyEvent.VK_Q -> if (event.isShiftDown) nav.open(WorkspacePage.QUEUE) else return false
             KeyEvent.VK_SPACE -> {
                 val transport = keyboardTransport ?: return false
                 if (!transport.state.hasItem) return false
