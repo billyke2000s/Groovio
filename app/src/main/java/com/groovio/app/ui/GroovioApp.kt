@@ -181,10 +181,16 @@ fun GroovioApp(
         navController = nav,
         startDestination = Routes.TABS,
         modifier = Modifier.fillMaxSize().background(GroovioColors.Background),
-        enterTransition = { fadeIn(tween(190)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 10 } },
+        enterTransition = {
+            if (desktop != null) fadeIn(tween(120))
+            else fadeIn(tween(190)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 10 }
+        },
         exitTransition = { fadeOut(tween(140)) },
         popEnterTransition = { fadeIn(tween(180)) },
-        popExitTransition = { fadeOut(tween(150)) + slideOutHorizontally(tween(210, easing = FastOutSlowInEasing)) { it / 10 } },
+        popExitTransition = {
+            if (desktop != null) fadeOut(tween(100))
+            else fadeOut(tween(150)) + slideOutHorizontally(tween(210, easing = FastOutSlowInEasing)) { it / 10 }
+        },
     ) {
         composable(Routes.TABS) {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -366,8 +372,14 @@ fun GroovioApp(
         }
         composable(
             Routes.SEARCH,
-            enterTransition = { slideInVertically(animationSpec = tween(280, easing = FastOutSlowInEasing)) { it } },
-            popExitTransition = { slideOutVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) { it } },
+            enterTransition = {
+                if (desktop != null) fadeIn(tween(120))
+                else slideInVertically(animationSpec = tween(280, easing = FastOutSlowInEasing)) { it }
+            },
+            popExitTransition = {
+                if (desktop != null) fadeOut(tween(100))
+                else slideOutVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) { it }
+            },
         ) {
             androidx.activity.compose.BackHandler { nav.popBackStack() }
             SearchScreen(
@@ -387,8 +399,14 @@ fun GroovioApp(
         }
         composable(
             Routes.PLAYER,
-            enterTransition = { slideInVertically(animationSpec = tween(280, easing = FastOutSlowInEasing)) { it } },
-            popExitTransition = { slideOutVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) { it } },
+            enterTransition = {
+                if (desktop != null) fadeIn(tween(120))
+                else slideInVertically(animationSpec = tween(280, easing = FastOutSlowInEasing)) { it }
+            },
+            popExitTransition = {
+                if (desktop != null) fadeOut(tween(100))
+                else slideOutVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) { it }
+            },
         ) {
             // If the queue is emptied while the player is open, go back.
             LaunchedEffect(state.connected, state.hasItem) {

@@ -97,12 +97,6 @@ fun SharedSearchScreen(
     val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
     val workspace = LocalDesktopWorkspace.current
     val desktop = workspace != null
-    androidx.compose.runtime.LaunchedEffect(onBack != null, workspace?.searchFocusRequest) {
-        if (onBack != null) {
-            focus.requestFocus()
-            if (!desktop) keyboard?.show()
-        }
-    }
     var selected by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Int?>(null) }
 
     BoxWithConstraints(modifier.fillMaxSize().then(Modifier.imePadding())) {
@@ -142,6 +136,13 @@ fun SharedSearchScreen(
             modifier = (if (desktop) Modifier.widthIn(max = 720.dp) else Modifier)
                 .fillMaxWidth().padding(horizontal = 16.dp).focusRequester(focus),
         )
+        androidx.compose.runtime.LaunchedEffect(onBack != null, workspace?.searchFocusRequest) {
+            if (onBack != null) {
+                androidx.compose.runtime.withFrameNanos { }
+                focus.requestFocus()
+                if (!desktop) keyboard?.show()
+            }
+        }
         Spacer(Modifier.height(8.dp))
 
         when {

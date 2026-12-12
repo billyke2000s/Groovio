@@ -10,6 +10,8 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.ui.unit.dp
@@ -108,7 +110,7 @@ fun main(args:Array<String>) {
                 NativeUpdateGate.exitApplication={exitApplication()}
                 onDispose{NativeUpdateGate.exitApplication=null}
             }
-            Window(onCloseRequest={exitApplication()},title="Groovio",state=rememberWindowState(width=startWidth.dp,height=startHeight.dp),onPreviewKeyEvent={
+            Window(onCloseRequest={exitApplication()},title="Groovio",state=rememberWindowState(position = WindowPosition(Alignment.Center), width=startWidth.dp,height=startHeight.dp),onPreviewKeyEvent={
                 workspace.handleKey(it) || (it.type == KeyEventType.KeyDown && it.key == Key.Escape && back.back())
             }) {
                 DisposableEffect(window) {
@@ -162,10 +164,10 @@ fun main(args:Array<String>) {
                                                     keyRelease(java.awt.event.KeyEvent.VK_CONTROL)
                                                 }
                                             }
-                                            capture("desktop-home.png")
                                             window.toFront()
                                             window.requestFocus()
-                                            delay(300)
+                                            delay(400)
+                                            capture("desktop-home.png")
                                             shortcut(java.awt.event.KeyEvent.VK_K)
                                             workspacePage.first { it.first == WorkspacePage.SEARCH }
                                             delay(450)

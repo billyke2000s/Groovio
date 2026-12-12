@@ -186,13 +186,16 @@ private fun NavigationItem(label: String, icon: ImageVector, showLabel: Boolean,
         .background(if (selected || focused) Colors.SurfaceHigh else Colors.Surface)
         .onFocusChanged { focused = it.isFocused }.pointerHoverIcon(PointerIcon.Hand)
         .clickable(onClick = onClick)
-    Row(modifier, verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = if (showLabel) Arrangement.Start else Arrangement.Center) {
-        Icon(icon, if (showLabel) null else label, Modifier.padding(horizontal = if (showLabel) 10.dp else 0.dp).size(19.dp),
-            tint = if (selected) Colors.Accent else Colors.TextMuted)
-        if (showLabel) Text(label, color = if (selected) Colors.Text else Colors.TextMuted,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val item: @Composable () -> Unit = {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (showLabel) Arrangement.Start else Arrangement.Center) {
+            Icon(icon, if (showLabel) null else label, Modifier.padding(horizontal = if (showLabel) 10.dp else 0.dp).size(19.dp),
+                tint = if (selected) Colors.Accent else Colors.TextMuted)
+            if (showLabel) Text(label, color = if (selected) Colors.Text else Colors.TextMuted,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
+    if (showLabel) item() else WindowsTooltip(label, item)
 }
 
 @Composable
@@ -277,9 +280,22 @@ private fun TransportBar(
 
 @Composable
 private fun WorkspaceIcon(icon: ImageVector, label: String, action: () -> Unit, enabled: Boolean = true, selected: Boolean = false) {
-    IconButton(onClick = action, enabled = enabled,
-        modifier = Modifier.size(37.dp).pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)) {
-        Icon(icon, label, modifier = Modifier.size(19.dp),
-            tint = when { !enabled -> Colors.TextMuted.copy(alpha = .42f); selected -> Colors.Accent; else -> Colors.Text })
+    WindowsTooltip(label) {
+        IconButton(onClick = action, enabled = enabled,
+            modifier = Modifier.size(37.dp).pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)) {
+            Icon(icon, label, modifier = Modifier.size(19.dp),
+                tint = when { !enabled -> Colors.TextMuted.copy(alpha = .42f); selected -> Colors.Accent; else -> Colors.Text })
+        }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WindowsTooltip(label: String, content: @Composable () -> Unit) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+        content = content,
+    )
 }
