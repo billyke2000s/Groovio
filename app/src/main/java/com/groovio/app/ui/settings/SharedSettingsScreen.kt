@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -61,6 +62,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.groovio.app.ui.LocalDesktopWorkspace
 import com.groovio.app.ui.theme.GroovioColors
 import kotlinx.coroutines.launch
 
@@ -88,9 +90,11 @@ internal fun SharedSettingsScreen(
     val wifiOnly=values["wifiOnly"]==true
     val offlineOnly=values["offlineOnly"]==true
     val highResolutionMobileArtwork=values["highResolutionMobileArtwork"]==true
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+    val desktop = LocalDesktopWorkspace.current != null
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Column((if (desktop) Modifier.widthIn(max = 850.dp) else Modifier).fillMaxSize()) {
+        Row(Modifier.padding(if (desktop) 18.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!desktop) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Text("Settings", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
         LazyColumn(Modifier.fillMaxSize()) {
@@ -101,7 +105,7 @@ internal fun SharedSettingsScreen(
                 }
             }
             item {
-                Choice("Data saver", "Smallest stream; uses much less mobile data", dataSaver) {
+                Choice("Data saver", if (desktop) "Use a smaller stream on slower or metered connections" else "Smallest stream; uses much less mobile data", dataSaver) {
                     change("dataSaver",true)
                 }
             }
@@ -112,6 +116,7 @@ internal fun SharedSettingsScreen(
             }
 
             item { Section("Playback") }
+            if (onWindowsAudio != null) item { Action("Audio output", "Open Windows sound settings", onWindowsAudio) }
             item {
                 Toggle("Autoplay", "When your music ends, keep playing similar songs", autoplay, { change("autoplay",it) })
             }
@@ -131,21 +136,21 @@ internal fun SharedSettingsScreen(
                 highResolutionMobileArtwork,
                 { change("highResolutionMobileArtwork",it) },
             ) }
-            item { Section("Landscape music videos") }
-            item { Choice("Off (default)", "Rotation shows album artwork, never starts video", landscapeVideoMode == "off") {
+            item { Section(if (desktop) "Music videos" else "Landscape music videos") }
+            item { Choice("Off (default)", if (desktop) "Keep the player on album artwork" else "Rotation shows album artwork, never starts video", landscapeVideoMode == "off") {
                 onLandscape("off")
             } }
-            item { Choice("Wi-Fi only", "Play a matching muted music video in landscape on Wi-Fi or Ethernet", landscapeVideoMode == "wifi") {
+            item { Choice(if (desktop) "Unmetered connections only" else "Wi-Fi only", if (desktop) "Show the music video action on an unmetered connection" else "Play a matching muted music video in landscape on Wi-Fi or Ethernet", landscapeVideoMode == "wifi") {
                 onLandscape("wifi")
             } }
-            item { Choice("Always", "Also allow landscape videos on mobile data; uses more data", landscapeVideoMode == "always") {
+            item { Choice("Always", if (desktop) "Show the music video action on all connections" else "Also allow landscape videos on mobile data; uses more data", landscapeVideoMode == "always") {
                 onLandscape("always")
             } }
             item { Section("Downloads & offline") }
             item { Toggle("Enable downloads", "Save songs and playlists for offline listening", downloadsEnabled) {
                 change("downloadsEnabled",it)
             } }
-            item { Toggle("Download on Wi-Fi only", "Wait for an unmetered connection; changing this cancels pending downloads", wifiOnly) {
+            item { Toggle(if (desktop) "Download on unmetered connections only" else "Download on Wi-Fi only", "Wait for an unmetered connection; changing this cancels pending downloads", wifiOnly) {
                 change("wifiOnly",it)
             } }
             item { Toggle("Offline mode", "Play saved audio without contacting the online music source", offlineOnly) {
@@ -186,7 +191,7 @@ internal fun SharedSettingsScreen(
                 change("experimentalUpdates",it); onCheckUpdates()
             } }
             if(onDownloadActivity!=null) item { Action("Download activity","View progress, retry and cancel downloads",onDownloadActivity) }
-            if(onWindowsAudio!=null) item { Action("Audio output","Choose a Windows audio device",onWindowsAudio) }
+
             item { Section("About") }
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
@@ -212,6 +217,7 @@ internal fun SharedSettingsScreen(
         }
     }
 
+    }
 }
 
 @Composable

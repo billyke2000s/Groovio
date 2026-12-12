@@ -19,6 +19,11 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +41,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -88,6 +94,7 @@ import com.groovio.app.playback.PlayerUiState
 import com.groovio.app.playback.RepeatMode
 import androidx.compose.ui.graphics.Color
 import com.groovio.app.playback.SleepTimer
+import com.groovio.app.ui.LocalDesktopWorkspace
 import com.groovio.app.ui.theme.GroovioColors
 
 @Composable
@@ -115,8 +122,10 @@ fun SharedPlayerScreen(
     /** Opens the full song menu (download, play next, queue, share…) for the current song. */
     onMore: (() -> Unit)? = null,
     onOpenOutput: () -> Unit,
+    onOpenVideo: (() -> Unit)? = null,
     lyricsContent: @Composable (Color, () -> Unit) -> Unit,
 ) {
+    val desktop = LocalDesktopWorkspace.current != null
     var showingLyrics by rememberSaveable { mutableStateOf(false) }
     var choosingSpeed by rememberSaveable { mutableStateOf(false) }
     var choosingSleep by rememberSaveable { mutableStateOf(false) }
@@ -139,12 +148,11 @@ fun SharedPlayerScreen(
         }
     }
 
-    Column(
-        Modifier
+    val fullPlayer = Modifier
             .fillMaxSize()
             .offset { IntOffset(0, dragY.roundToInt()) }
             .background(Brush.verticalGradient(0f to tint, 0.75f to GroovioColors.Background))
-            .pointerInput(Unit) {
+            .then(if (desktop) Modifier else Modifier.pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragEnd = {
                         if (dragY > threshold) {
@@ -164,13 +172,14 @@ fun SharedPlayerScreen(
                     change.consume()
                     dragY = (dragY + amount).coerceAtLeast(0f)
                 }
-            }
+            })
             .systemBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
-    ) {
+            .padding(horizontal = 24.dp, vertical = 8.dp)
+
+    val header: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onCollapse) {
-                Icon(Icons.Default.KeyboardArrowDown, "Close player", modifier = Modifier.size(32.dp))
+                Icon(if (desktop) Icons.Default.Close else Icons.Default.KeyboardArrowDown, "Close player")
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
@@ -187,8 +196,11 @@ fun SharedPlayerScreen(
                     Text(label, color = GroovioColors.Accent, fontSize = 11.sp)
                 }
             }
+            onOpenVideo?.let { video ->
+                androidx.compose.material3.TextButton(onClick = video) { Text("Music video") }
+            }
             androidx.compose.material3.TextButton(onClick = { choosingSpeed = true }) { Text("Speed") }
-                IconButton(onClick = { choosingSleep = true }) {
+            IconButton(onClick = { choosingSleep = true }) {
                 Icon(
                     Icons.Default.Timer,
                     if (sleepTimer != null) "Sleep timer on" else "Sleep timer",
@@ -200,16 +212,9 @@ fun SharedPlayerScreen(
             }
         }
 
-        Spacer(Modifier.weight(0.6f))
-        SwipeArtwork(
-            state = state,
-            bitmap = artwork,
-            onNext = onNext,
-            onPrevious = onSwipePrevious,
-            modifier = Modifier.fillMaxWidth().aspectRatio(1f),
-        )
-        Spacer(Modifier.weight(0.6f))
+    }
 
+    val controls: @Composable ColumnScope.() -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 TitleWithAudioLabel(state.title, state.audioLabel)
@@ -336,6 +341,51 @@ fun SharedPlayerScreen(
                 Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue")
             }
         }
+    }
+
+    Column(fullPlayer) {
+        header()
+        if (desktop) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val wide = maxWidth >= 710.dp
+                val coverSize = if (wide) minOf(maxWidth * 0.41f, maxHeight - 24.dp, 420.dp).coerceAtLeast(0.dp)
+                    else minOf(maxWidth * 0.60f, 270.dp)
+                if (wide) {
+                    Row(
+                        Modifier.widthIn(max = 1060.dp).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ArtworkImage(artwork, state.artworkUri, 80.dp, Modifier.size(coverSize).clip(RoundedCornerShape(12.dp)))
+                        Column(Modifier.weight(1f).widthIn(max = 570.dp).verticalScroll(rememberScrollState())) {
+                            controls()
+                        }
+                    }
+                } else {
+                    Column(
+                        Modifier.widthIn(max = 530.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        ArtworkImage(artwork, state.artworkUri, 64.dp, Modifier.size(coverSize).clip(RoundedCornerShape(10.dp)))
+                        Spacer(Modifier.height(16.dp))
+                        Column(Modifier.fillMaxWidth()) { controls() }
+                    }
+                }
+            }
+        } else {
+            Spacer(Modifier.weight(0.6f))
+            SwipeArtwork(
+                state = state,
+                bitmap = artwork,
+                onNext = onNext,
+                onPrevious = onSwipePrevious,
+                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+            )
+            Spacer(Modifier.weight(0.6f))
+
+            controls()
+        }
+
     }
 
     if (showingLyrics && state.hasItem) {

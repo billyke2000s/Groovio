@@ -14,11 +14,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import com.groovio.app.ui.player.GroovioArtwork
 import com.groovio.app.data.PlaylistSummary
 import com.groovio.app.data.TrackEntity
+import com.groovio.app.ui.LocalDesktopWorkspace
 import com.groovio.app.ui.motion.groovioCombinedClickable
 import com.groovio.app.ui.theme.GroovioColors
 
@@ -91,7 +101,12 @@ fun StoredTrackRow(
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        trailing?.invoke()
+        if (trailing != null) trailing()
+        else if (LocalDesktopWorkspace.current != null && onLongClick != null) {
+            IconButton(onClick = onLongClick, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.MoreVert, "Options for ${track.title}")
+            }
+        }
     }
 }
 
@@ -105,6 +120,9 @@ fun PlaylistNameDialog(
     onDismiss: () -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf(initial) }
+    val desktop = LocalDesktopWorkspace.current != null
+    val focus = remember { FocusRequester() }
+    val submit = { if (name.isNotBlank()) { onConfirm(name); onDismiss() } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -114,10 +132,14 @@ fun PlaylistNameDialog(
                 onValueChange = { name = it.take(100) },
                 singleLine = true,
                 placeholder = { Text("Playlist name") },
+                modifier = Modifier.focusRequester(focus),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = if (desktop) KeyboardActions(onDone = { submit() }) else KeyboardActions.Default,
             )
+            LaunchedEffect(desktop) { if (desktop) focus.requestFocus() }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(name); onDismiss() }, enabled = name.isNotBlank()) {
+            TextButton(onClick = submit, enabled = name.isNotBlank()) {
                 Text(confirmLabel)
             }
         },

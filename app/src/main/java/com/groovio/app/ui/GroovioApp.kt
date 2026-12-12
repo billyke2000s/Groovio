@@ -54,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -105,6 +106,7 @@ fun GroovioApp(
     val spotifyImport by vm.spotifyImport.collectAsStateWithLifecycle()
     val sleepTimer by vm.sleepTimer.collectAsStateWithLifecycle()
     val nav = rememberNavController()
+    val desktop = LocalDesktopWorkspace.current
     var homeFilter by rememberSaveable { mutableStateOf("All") }
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var creatingPlaylist by rememberSaveable { mutableStateOf(false) }
@@ -174,6 +176,7 @@ fun GroovioApp(
         nav.navigate(Routes.SEARCH) { launchSingleTop = true }
     }
 
+    val navigationContent: @Composable () -> Unit = {
     NavHost(
         navController = nav,
         startDestination = Routes.TABS,
@@ -311,6 +314,7 @@ fun GroovioApp(
                             onUpdate = homeVm::startUpdate,
                             onOpenSettings = { nav.navigate(Routes.SETTINGS) { launchSingleTop = true } },
                             onOpenAlbum = { openDetail(Detail.Album(it)) },
+                            localFilesLabel = if (desktop != null) "Local music" else "Phone files",
                         )
                         Tab.SEARCH, Tab.CREATE -> SearchScreen(
                             vm = searchVm,
@@ -355,7 +359,7 @@ fun GroovioApp(
                         }
                     }
                 }
-                GroovioBottomBar(state, position, tab, ::selectTab,
+                if (desktop == null) GroovioBottomBar(state, position, tab, ::selectTab,
                     { nav.navigate(Routes.PLAYER) { launchSingleTop = true } },
                     vm::togglePlay, vm::next, vm::previous)
             }
@@ -465,9 +469,74 @@ fun GroovioApp(
         }
     }
 
+    }
+
+    if (desktop == null) {
+        navigationContent()
+    } else {
+        val entry by nav.currentBackStackEntryAsState()
+        val route = entry?.destination?.route ?: Routes.TABS
+        val page = when (route) {
+            Routes.TABS -> if (tab == Tab.LIBRARY) WorkspacePage.LIBRARY else WorkspacePage.HOME
+            Routes.SEARCH -> WorkspacePage.SEARCH
+            Routes.LOCAL_FILES, Routes.DOWNLOADS -> WorkspacePage.FILES
+            Routes.SETTINGS -> WorkspacePage.SETTINGS
+            Routes.PLAYER -> WorkspacePage.PLAYER
+            Routes.QUEUE -> WorkspacePage.QUEUE
+            else -> null
+        }
+        fun returnToTabs() {
+            nav.popBackStack(Routes.TABS, inclusive = false)
+            details.clear()
+        }
+        fun openRoute(target: String) {
+            if (!nav.popBackStack(target, inclusive = false)) {
+                nav.navigate(target) { launchSingleTop = true }
+            }
+        }
+        fun openPage(target: WorkspacePage) {
+            when (target) {
+                WorkspacePage.HOME -> { returnToTabs(); selectTab(Tab.HOME) }
+                WorkspacePage.LIBRARY -> {
+                    returnToTabs()
+                    tab = Tab.LIBRARY
+                    libraryView = LibraryView.ROOT
+                }
+                WorkspacePage.SEARCH -> {
+                    if (page != target) selectTab(Tab.SEARCH)
+                    desktop.requestSearchFocus()
+                }
+                WorkspacePage.FILES -> if (page != target) openRoute(Routes.LOCAL_FILES)
+                WorkspacePage.SETTINGS -> if (page != target) openRoute(Routes.SETTINGS)
+                WorkspacePage.PLAYER -> if (page != target && state.hasItem) openRoute(Routes.PLAYER)
+                WorkspacePage.QUEUE -> if (page != target && state.hasItem) openRoute(Routes.QUEUE)
+            }
+        }
+        val back: (() -> Unit)? = when {
+            route != Routes.TABS -> { { nav.popBackStack() } }
+            details.isNotEmpty() -> { { details.removeAt(details.lastIndex) } }
+            tab == Tab.LIBRARY && libraryView != LibraryView.ROOT -> { { libraryView = LibraryView.ROOT } }
+            else -> null
+        }
+        desktop.Layout(
+            WorkspaceNavigation(page, back, ::openPage, { creatingPlaylist = true }, { id ->
+                returnToTabs()
+                tab = Tab.LIBRARY
+                libraryView = LibraryView.playlist(id)
+            }, LibraryView.playlistId(libraryView).takeIf { page == WorkspacePage.LIBRARY && details.isEmpty() }, playlists),
+            WorkspaceTransport(state, position, vm::togglePlay, vm::next, vm::previous, vm::seekTo, vm::toggleShuffle, vm::cycleRepeat),
+            navigationContent,
+        )
+    }
+
     if (creatingPlaylist) com.groovio.app.ui.library.PlaylistNameDialog(
         title = "Create playlist", confirmLabel = "Create",
-        onConfirm = { libraryVm.createPlaylist(it); tab = Tab.LIBRARY; libraryView = LibraryView.ROOT },
+        onConfirm = {
+            libraryVm.createPlaylist(it)
+            if (desktop != null) nav.popBackStack(Routes.TABS, inclusive = false)
+            tab = Tab.LIBRARY
+            libraryView = LibraryView.ROOT
+        },
         onDismiss = { creatingPlaylist = false },
     )
 
@@ -494,7 +563,10 @@ fun GroovioApp(
                         }
                         is com.groovio.app.ui.home.UpdateState.Failed -> Text(available.message)
                         is com.groovio.app.ui.home.UpdateState.NeedsPermission -> Text("Allow installation, then return to Groovio.")
-                        else -> Text("On Android 10+, Groovio saves a library JSON backup before installation. The installer must say Update, not Uninstall. JSON backups exclude audio and individual song-play history.")
+                        else -> Text(if (desktop != null)
+                            "Groovio saves a library backup before installing an update. Downloads stay in place."
+                        else
+                            "On Android 10+, Groovio saves a library JSON backup before installation. The installer must say Update, not Uninstall. JSON backups exclude audio and individual song-play history.")
                     }
                 }
             },

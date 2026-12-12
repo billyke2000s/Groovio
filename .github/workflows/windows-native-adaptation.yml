@@ -1,7 +1,7 @@
 name: Windows original-source native adaptation
 on:
   push:
-    branches: [main, windows-rebuild]
+    branches: [main, windows-rebuild, windows-desktop-ui]
     paths:
       - 'app/**'
       - 'windows-full-copy/native/**'

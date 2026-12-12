@@ -1,9 +1,15 @@
 # Groovio for Windows
 
-The Windows build uses the Android app's Compose screens and navigation directly.
-It opens in a resizable portrait window so Home, Search, Library and the player
-use the familiar Android layout at launch. The build checks that every staged
-Compose source file is byte-for-byte identical to its Android source.
+The Windows window uses the same library, search, settings and player routes as
+Android. It adds a desktop toolbar, a playlist sidebar that becomes an icon rail
+in a smaller window, and transport controls across every page. Home and Search
+show vertically scrolling card grids, settings keep a readable measure, and the
+wide player places artwork beside the controls.
+
+Use Ctrl+K for Search, Ctrl+1 for Home, Ctrl+2 for Library, Ctrl+, for Settings,
+Ctrl+Space to play or pause, and Alt+Left to go back. Right-click music and
+collections for their options. Queue entries can be reordered with the arrow
+buttons or with the drag handle. The Windows volume is remembered.
 
 Windows uses Compose Desktop with a direct LibVLC playback backend and an
 asynchronous audio worker. The existing Windows Room library, downloads,
@@ -21,7 +27,7 @@ python windows-full-copy/native/prepare-fonts.py
 ```
 
 The Windows Actions workflow launches the packaged EXE with an isolated profile
-and checks that it opens, plays a local WAV file, seeks and pauses. It repeats the
+and checks the desktop navigation shortcuts, wide and compact layouts, and local WAV playback, seeking and pausing. It repeats the
 test from the installed app after a no-reboot reinstall with old files locked.
 The workflow preserves the original red-CD setup artwork. Test installers are
 uploaded as Actions artifacts. Publishing requires manual dispatch from main.

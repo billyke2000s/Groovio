@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -60,6 +62,9 @@ import com.groovio.app.playback.SpotifyImportProgress
 import com.groovio.app.playback.PlaybackText
 import com.groovio.app.ui.motion.groovioClickable
 import com.groovio.app.ui.motion.groovioCombinedClickable
+import com.groovio.app.ui.LocalDesktopWorkspace
+import com.groovio.app.ui.desktopShelfColumns
+import com.groovio.app.ui.mediaShelf
 import com.groovio.app.ui.theme.GroovioColors
 
 @Composable
@@ -89,14 +94,21 @@ fun SharedSearchScreen(
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
-    androidx.compose.runtime.LaunchedEffect(onBack != null) {
-        if (onBack != null) { focus.requestFocus(); keyboard?.show() }
+    val workspace = LocalDesktopWorkspace.current
+    val desktop = workspace != null
+    androidx.compose.runtime.LaunchedEffect(onBack != null, workspace?.searchFocusRequest) {
+        if (onBack != null) {
+            focus.requestFocus()
+            if (!desktop) keyboard?.show()
+        }
     }
     var selected by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Int?>(null) }
 
-    Column(modifier.fillMaxSize().then(Modifier.imePadding())) {
+    BoxWithConstraints(modifier.fillMaxSize().then(Modifier.imePadding())) {
+    val columns = if (desktop) desktopShelfColumns(maxWidth) else 0
+    Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-        onBack?.let { back -> IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close search") } }
+        if (!desktop) onBack?.let { back -> IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close search") } }
         Text(
             "Search",
             fontSize = 26.sp,
@@ -126,7 +138,8 @@ fun SharedSearchScreen(
                 focusedBorderColor = GroovioColors.Accent,
                 unfocusedBorderColor = GroovioColors.Surface,
             ),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(focus),
+            modifier = (if (desktop) Modifier.widthIn(max = 720.dp) else Modifier)
+                .fillMaxWidth().padding(horizontal = 16.dp).focusRequester(focus),
         )
         Spacer(Modifier.height(8.dp))
 
@@ -160,28 +173,23 @@ fun SharedSearchScreen(
                 Text(if (!online || offlineOnly) "No saved songs found for “${state.query}”." else "No songs found for “${state.query}”.", color = GroovioColors.TextMuted)
             }
             else -> LazyColumn(Modifier.fillMaxSize()) {
-                if (state.playlists.isNotEmpty()) item {
-                    Text("Playlists", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(state.playlists, key = { it.url }) { playlist -> AlbumCard(playlist) { onOpenAlbum(playlist) } }
+                if (state.playlists.isNotEmpty()) {
+                    item { Text("Playlists", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp)) }
+                    mediaShelf("search-playlists", state.playlists, columns, { it.url }) { playlist ->
+                        AlbumCard(playlist, fillCell = desktop) { onOpenAlbum(playlist) }
                     }
                 }
                 if (state.albums.isNotEmpty()) {
-                    item {
-                        Text("Albums", fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp))
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            items(state.albums, key = { it.url }) { a -> AlbumCard(a) { onOpenAlbum(a) } }
-                        }
-                        Text("Songs", fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
+                    item { Text("Albums", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp)) }
+                    mediaShelf("search-albums", state.albums, columns, { it.url }) { album ->
+                        AlbumCard(album, fillCell = desktop) { onOpenAlbum(album) }
+                    }
+                    if (state.results.isNotEmpty() && state.phone.isEmpty()) item {
+                        Text("Songs", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
                     }
                 }
                 if (state.phone.isNotEmpty()) {
-                    item { Text("On this phone", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp)) }
+                    item { Text(if (desktop) "On this PC" else "On this phone", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp)) }
                     itemsIndexed(state.phone, key = { _, t -> "phone:" + t.mediaId }) { index, track ->
                         com.groovio.app.ui.library.StoredTrackRow(
                             track = track, playing = currentMediaId == track.mediaId,
@@ -199,7 +207,7 @@ fun SharedSearchScreen(
                         playing = currentMediaId == "yt:${track.id}",
                         onClick = {
                             keyboard?.hide()
-                            if (downloadsEnabled && onDownload != null) selected = index
+                            if (!desktop && downloadsEnabled && onDownload != null) selected = index
                             else onPlay(state.results, index)
                         },
                         onMore = { onMore(onlineTrackEntity(track)) },
@@ -207,6 +215,7 @@ fun SharedSearchScreen(
                 }
             }
         }
+    }
     }
     selected?.let { index ->
         val results = state.results

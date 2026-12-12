@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
+import com.groovio.app.ui.LocalDesktopWorkspace
 
 /**
  * Lightweight, reusable Groovio press feedback. Uses the click target's real
@@ -32,7 +33,9 @@ fun Modifier.groovioClickable(
         animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = Spring.DampingRatioNoBouncy),
         label = "Groovio press",
     )
-    this.graphicsLayer { scaleX = scale; scaleY = scale }
+    val workspace = LocalDesktopWorkspace.current
+    this.then(if (enabled) workspace?.pointerActions(null) ?: Modifier else Modifier)
+        .graphicsLayer { scaleX = scale; scaleY = scale }
         .clickable(
             interactionSource = interactions,
             indication = LocalIndication.current,
@@ -57,7 +60,9 @@ fun Modifier.groovioCombinedClickable(
         animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = Spring.DampingRatioNoBouncy),
         label = "Groovio long press",
     )
-    this.graphicsLayer { scaleX = scale; scaleY = scale }
+    val workspace = LocalDesktopWorkspace.current
+    this.then(if (enabled) workspace?.pointerActions(onLongClick) ?: Modifier else Modifier)
+        .graphicsLayer { scaleX = scale; scaleY = scale }
         .combinedClickable(
             interactionSource = interactions,
             indication = LocalIndication.current,

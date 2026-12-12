@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -53,6 +55,9 @@ import com.groovio.app.online.OnlineAlbum
 import com.groovio.app.online.OnlineTrack
 import com.groovio.app.ui.browse.AlbumCard
 import com.groovio.app.ui.motion.groovioCombinedClickable
+import com.groovio.app.ui.LocalDesktopWorkspace
+import com.groovio.app.ui.desktopShelfColumns
+import com.groovio.app.ui.mediaShelf
 import com.groovio.app.ui.theme.GroovioColors
 import java.time.LocalTime
 
@@ -128,17 +133,23 @@ fun HomeScreen(
         }
     }.take(6)
 
-    LazyColumn(modifier.fillMaxSize()) {
+    val desktop = LocalDesktopWorkspace.current != null
+    BoxWithConstraints(modifier.fillMaxSize()) {
+    val columns = if (desktop) desktopShelfColumns(maxWidth) else 0
+    val quickColumns = if (desktop && maxWidth >= 780.dp) 3 else 2
+    LazyColumn(Modifier.fillMaxSize()) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 GroovioHomeMark(Modifier.padding(end = 10.dp).size(30.dp))
                 Text(greeting(), fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                androidx.compose.material3.IconButton(onClick = onOpenFiles) {
-                    Icon(Icons.Default.FolderOpen, "Your music and downloads")
-                }
-                androidx.compose.material3.IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Default.Settings, "Settings")
+                if (!desktop) {
+                    androidx.compose.material3.IconButton(onClick = onOpenFiles) {
+                        Icon(Icons.Default.FolderOpen, "Your music and downloads")
+                    }
+                    androidx.compose.material3.IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Default.Settings, "Settings")
+                    }
                 }
             }
         }
@@ -158,112 +169,75 @@ fun HomeScreen(
         if (firstRun) item { Welcome(onSearch, onOpenFiles, localFilesLabel) }
 
         // Two-column quick-access tiles.
-        tiles.chunked(2).forEach { pair ->
+        tiles.chunked(quickColumns).forEach { pair ->
             item(key = pair.joinToString { it.key }) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     pair.forEach { QuickTile(it, Modifier.weight(1f)) }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    repeat(quickColumns - pair.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
 
-        val visibleJump = homeCollections.filter {
-            HomeCardPolicy.visible(hiddenHomeCards, "jump", it.id)
-        }
+        val visibleJump = homeCollections.filter { HomeCardPolicy.visible(hiddenHomeCards, "jump", it.id) }
         if (visibleJump.isNotEmpty()) {
             item { Shelf("Jump back in") }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(visibleJump, key = { it.id }) { collection ->
-                        SquareCard(collection.title, collection.kind, collection.artworkUri, false,
-                            onLongClick = { onPlaylistLongPress(collection, "jump") },
-                            artworkUris = if (collection.artworkUri == null) collection.tracks.mapNotNull { it.artworkUri }.distinct().take(4) else emptyList()) {
-                            onOpenCollection(collection)
-                        }
-                    }
+            mediaShelf("jump", visibleJump, columns, { it.id }) { collection ->
+                SquareCard(collection.title, collection.kind, collection.artworkUri, false,
+                    onLongClick = { onPlaylistLongPress(collection, "jump") },
+                    artworkUris = if (collection.artworkUri == null) collection.tracks.mapNotNull { it.artworkUri }.distinct().take(4) else emptyList()) {
+                    onOpenCollection(collection)
                 }
             }
         }
-        if (personalMixes.isNotEmpty()) {
-            personalMixes.filter {
-                HomeCardPolicy.visible(hiddenHomeCards, "mixes", "mix:${it.id}")
-            }.groupBy { when { it.title.startsWith("Daily Mix") -> "Made for you"; it.title == "Discovery mix" -> "Discover more"; else -> "Your top mixes" } }.forEach { (title, mixes) ->
-            item { Shelf(title) }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(mixes, key = { it.id }) { mix ->
-                        Column {
-                            val collection = com.groovio.app.data.RecentCollection(
-                                "mix:${mix.id}", mix.title, "Mix", mix.tracks.firstOrNull()?.thumbnailUrl,
-                                mix.tracks.map(::onlineTrackEntity))
-                            SquareCard(mix.title, mix.reason, mix.tracks.firstOrNull()?.thumbnailUrl, false,
-                                onLongClick = { onPlaylistLongPress(collection, "mixes") },
-                                artworkUris = mix.tracks.mapNotNull { it.thumbnailUrl }.distinct().take(4)) { onOpenMix(mix) }
-                            androidx.compose.material3.TextButton(onClick = { onSaveMix(mix) }) { Text("Save playlist") }
-                        }
+        personalMixes.filter { HomeCardPolicy.visible(hiddenHomeCards, "mixes", "mix:${it.id}") }
+            .groupBy {
+                when {
+                    it.title.startsWith("Daily Mix") -> "Made for you"
+                    it.title == "Discovery mix" -> "Discover more"
+                    else -> "Your top mixes"
+                }
+            }.forEach { (title, mixes) ->
+                item { Shelf(title) }
+                mediaShelf("mixes:$title", mixes, columns, { it.id }) { mix ->
+                    Column {
+                        val collection = com.groovio.app.data.RecentCollection(
+                            "mix:${mix.id}", mix.title, "Mix", mix.tracks.firstOrNull()?.thumbnailUrl,
+                            mix.tracks.map(::onlineTrackEntity))
+                        SquareCard(mix.title, mix.reason, mix.tracks.firstOrNull()?.thumbnailUrl, false,
+                            onLongClick = { onPlaylistLongPress(collection, "mixes") },
+                            artworkUris = mix.tracks.mapNotNull { it.thumbnailUrl }.distinct().take(4)) { onOpenMix(mix) }
+                        androidx.compose.material3.TextButton(onClick = { onSaveMix(mix) }) { Text("Save playlist") }
                     }
                 }
             }
-        }
-        }
         mixNotice?.let { item { Text(it, color = GroovioColors.Accent, modifier = Modifier.padding(16.dp)) } }
         if (mix != null && personalMixes.isEmpty()) {
             item { Shelf("Made from your favourites") }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(mix.tracks, key = { _, t -> t.id }) { i, t ->
-                        SquareCard(t.title, t.artist, t.thumbnailUrl, currentMediaId == "yt:${t.id}",
-                            onLongClick = { onMore(onlineTrackEntity(t)) }) { onPlayRelated(mix.tracks, i) }
-                    }
-                }
-            }
+            trackShelf("favourite-mix", mix.tracks, columns, currentMediaId, onMore, onPlayRelated)
         }
         if (related != null) {
             item { Shelf("More like ${related.seedTitle}") }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(related.tracks, key = { _, t -> "rel" + t.id }) { i, t ->
-                        SquareCard(t.title, t.artist, t.thumbnailUrl, currentMediaId == "yt:${t.id}",
-                            onLongClick = { onMore(onlineTrackEntity(t)) }) { onPlayRelated(related.tracks, i) }
-                    }
-                }
-            }
+            trackShelf("related", related.tracks, columns, currentMediaId, onMore, onPlayRelated)
         }
-        val visiblePlaylists = playlists.filter {
-            HomeCardPolicy.visible(hiddenHomeCards, "playlists", "playlist:${it.id}")
-        }
+        val visiblePlaylists = playlists.filter { HomeCardPolicy.visible(hiddenHomeCards, "playlists", "playlist:${it.id}") }
         if (visiblePlaylists.isNotEmpty()) {
             item { Shelf("Your playlists") }
-            item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(visiblePlaylists, key = { it.id }) { p ->
-                        val collection = com.groovio.app.data.RecentCollection(
-                            "playlist:${p.id}", p.name, "Playlist", p.artworkUri, emptyList(), playlistId = p.id)
-                        SquareCard(p.name, "${p.trackCount} songs", p.artworkUri, false, Icons.AutoMirrored.Filled.QueueMusic,
-                            onLongClick = { onPlaylistLongPress(collection, "playlists") }) {
-                            onOpenPlaylist(p.id)
-                        }
-                    }
-                }
+            mediaShelf("playlists", visiblePlaylists, columns, { it.id }) { playlist ->
+                val collection = com.groovio.app.data.RecentCollection(
+                    "playlist:${playlist.id}", playlist.name, "Playlist", playlist.artworkUri, emptyList(), playlistId = playlist.id)
+                SquareCard(playlist.name, "${playlist.trackCount} songs", playlist.artworkUri, false, Icons.AutoMirrored.Filled.QueueMusic,
+                    onLongClick = { onPlaylistLongPress(collection, "playlists") }) { onOpenPlaylist(playlist.id) }
             }
         }
-        discover.forEach { shelf ->
-            item(key = "dt-" + shelf.title) { Shelf(shelf.title) }
-            item(key = "dr-" + shelf.title) {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (shelf.albums.isNotEmpty()) {
-                        items(shelf.albums, key = { it.url }) { a -> AlbumCard(a) { onOpenAlbum(a) } }
-                    } else {
-                        itemsIndexed(shelf.tracks, key = { _, t -> t.id }) { i, t ->
-                            SquareCard(t.title, t.artist, t.thumbnailUrl, currentMediaId == "yt:${t.id}",
-                                onLongClick = { onMore(onlineTrackEntity(t)) }) { onPlayRelated(shelf.tracks, i) }
-                        }
-                    }
+        discover.forEachIndexed { index, shelf ->
+            item(key = "dt-$index-${shelf.title}") { Shelf(shelf.title) }
+            if (shelf.albums.isNotEmpty()) {
+                mediaShelf("discover-album:$index", shelf.albums, columns, { it.url }) { album ->
+                    AlbumCard(album, fillCell = desktop) { onOpenAlbum(album) }
                 }
+            } else {
+                trackShelf("discover-track:$index", shelf.tracks, columns, currentMediaId, onMore, onPlayRelated)
             }
         }
         if (chart != null) item {
@@ -278,6 +252,22 @@ fun HomeScreen(
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.trackShelf(
+    section: String,
+    tracks: List<OnlineTrack>,
+    columns: Int,
+    currentMediaId: String?,
+    onMore: (TrackEntity) -> Unit,
+    onPlay: (List<OnlineTrack>, Int) -> Unit,
+) {
+    mediaShelf(section, tracks.withIndex().toList(), columns, { it.value.id }) { (index, track) ->
+        SquareCard(track.title, track.artist, track.thumbnailUrl, currentMediaId == "yt:${track.id}",
+            onLongClick = { onMore(onlineTrackEntity(track)) }) { onPlay(tracks, index) }
     }
 }
 
@@ -358,8 +348,9 @@ private fun SquareCard(
     artworkUris: List<String> = emptyList(),
     onClick: () -> Unit,
 ) {
-    Column(Modifier.width(140.dp).groovioCombinedClickable(onClickLabel = "Play $title", onLongClick = onLongClick, onClick = onClick)) {
-        Box(Modifier.size(140.dp).clip(RoundedCornerShape(6.dp)).background(GroovioColors.ArtworkFallback),
+    val width = if (LocalDesktopWorkspace.current != null) Modifier.fillMaxWidth() else Modifier.width(140.dp)
+    Column(width.groovioCombinedClickable(onClickLabel = "Play $title", onLongClick = onLongClick, onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(6.dp)).background(GroovioColors.ArtworkFallback),
             contentAlignment = Alignment.Center) {
             if (artworkUris.size >= 4) {
                 Column(Modifier.fillMaxSize()) {

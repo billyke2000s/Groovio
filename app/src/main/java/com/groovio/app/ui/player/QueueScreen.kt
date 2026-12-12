@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
@@ -40,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.groovio.app.playback.PlayerUiState
 import com.groovio.app.playback.QueueEntry
+import com.groovio.app.ui.LocalDesktopWorkspace
+import com.groovio.app.ui.motion.groovioCombinedClickable
 import com.groovio.app.ui.theme.GroovioColors
 import kotlin.math.roundToInt
 
@@ -54,6 +58,7 @@ fun QueueScreen(
     /** Long-press a song: the full song menu (the drag handle keeps reordering). */
     onMoreAt: (Int) -> Unit = {},
 ) {
+    val desktop = LocalDesktopWorkspace.current != null
     val current = state.queue.getOrNull(state.currentIndex)
     val upcoming = if (state.upcomingIndices.isNotEmpty()) state.upcomingIndices.mapNotNull { index -> state.queue.find { it.index == index } }
         else if (state.shuffle) emptyList() else state.queue.drop(state.currentIndex + 1)
@@ -68,7 +73,7 @@ fun QueueScreen(
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(8.dp)) {
-            IconButton(onClick = onBack) { Icon(Icons.Default.KeyboardArrowDown, "Close queue") }
+            if (!desktop) IconButton(onClick = onBack) { Icon(Icons.Default.KeyboardArrowDown, "Close queue") }
             Text("Queue", fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
         if (state.queue.isEmpty()) {
@@ -96,6 +101,12 @@ fun QueueScreen(
                         onClick = { onPlayAt(entry.index) },
                         onRemove = { onRemoveAt(entry.index) },
                         onMore = { onMoreAt(entry.index) },
+                        moveUp = if (desktop && !state.shuffle && entry.index > state.currentIndex + 1) {
+                            { onMove(entry.index, entry.index - 1) }
+                        } else null,
+                        moveDown = if (desktop && !state.shuffle && entry.index < state.queue.lastIndex) {
+                            { onMove(entry.index, entry.index + 1) }
+                        } else null,
                         handle = if (state.shuffle) null else Modifier.pointerInput(entry.index) {
                             detectDragGestures(
                                 onDragStart = { dragging = entry.index; dragY = 0f },
@@ -135,12 +146,14 @@ private fun QueueRow(
     onRemove: (() -> Unit)?,
     handle: Modifier?,
     onMore: () -> Unit = {},
+    moveUp: (() -> Unit)? = null,
+    moveDown: (() -> Unit)? = null,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
             .background(GroovioColors.Background)
-            .combinedClickable(
+            .groovioCombinedClickable(
                 onClickLabel = if (isCurrent) null else "Play ${entry.title}",
                 onLongClickLabel = "More options for ${entry.title}",
                 onLongClick = onMore,
@@ -159,6 +172,17 @@ private fun QueueRow(
             entry.artist?.let {
                 Text(it, color = GroovioColors.TextMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+        }
+        if (LocalDesktopWorkspace.current != null) {
+            if (handle != null) {
+                IconButton(onClick = moveUp ?: {}, enabled = moveUp != null) {
+                    Icon(Icons.Default.KeyboardArrowUp, "Move ${entry.title} up")
+                }
+                IconButton(onClick = moveDown ?: {}, enabled = moveDown != null) {
+                    Icon(Icons.Default.KeyboardArrowDown, "Move ${entry.title} down")
+                }
+            }
+            IconButton(onClick = onMore) { Icon(Icons.Default.MoreVert, "Options for ${entry.title}") }
         }
         if (onRemove != null) {
             IconButton(onClick = onRemove) { Icon(Icons.Default.Close, "Remove ${entry.title} from queue") }

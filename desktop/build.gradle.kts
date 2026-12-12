@@ -10,7 +10,7 @@ kotlin {
         kotlin.srcDir("../app/src/main/java")
         kotlin.include(
             "com/groovio/app/ui/theme/Theme.kt", "com/groovio/app/ui/theme/DesktopFont.kt",
-            "com/groovio/app/ui/motion/GroovioMotion.kt",
+            "com/groovio/app/ui/motion/GroovioMotion.kt", "com/groovio/app/ui/DesktopWorkspace.kt",
             "com/groovio/app/ui/player/MiniPlayer.kt", "com/groovio/app/ui/player/QueueScreen.kt",
             "com/groovio/app/ui/player/SwipeArtwork.kt", "com/groovio/app/ui/player/SharedPlayerScreen.kt",
             "com/groovio/app/ui/player/SharedLyricsOverlay.kt", "com/groovio/app/ui/player/Artwork.kt",

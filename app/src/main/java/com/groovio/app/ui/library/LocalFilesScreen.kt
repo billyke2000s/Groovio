@@ -30,6 +30,7 @@ import androidx.work.WorkInfo
 import com.groovio.app.GroovioApplication
 import com.groovio.app.data.TrackEntity
 import com.groovio.app.offline.PublicMusicFolder
+import com.groovio.app.ui.LocalDesktopWorkspace
 import com.groovio.app.ui.theme.GroovioColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -46,6 +47,8 @@ fun LocalFilesScreen(
     onSettings: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
+    val desktop = LocalDesktopWorkspace.current != null
+    val localLabel = if (desktop) "On this PC" else "On this phone"
     val context = LocalContext.current
     val app = context.applicationContext as GroovioApplication
     val scope = rememberCoroutineScope()
@@ -70,7 +73,7 @@ fun LocalFilesScreen(
         scanning = true
         val result = withContext(Dispatchers.IO) { runCatching { publicMusic.tracks() } }
         result.onSuccess { phoneFiles = it }.onFailure {
-            note = "Couldn't scan the phone folder. Check music access."
+            note = "Couldn't scan the music folder. Check folder access."
         }
         scanning = false
     }
@@ -120,7 +123,7 @@ fun LocalFilesScreen(
     val everything = (downloads + imported).distinctBy { it.mediaId }
     val visible = when (selected) {
         "Downloads" -> downloads
-        "On this phone" -> imported
+        "Local" -> imported
         else -> everything
     }
     val active = jobs.filter { "audio-download" in it.tags && !it.state.isFinished }
@@ -139,7 +142,7 @@ fun LocalFilesScreen(
 
     Column(Modifier.fillMaxSize().background(GroovioColors.Background).systemBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            if (!desktop) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Text("Your music", style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             IconButton(onClick = { revision++ }, enabled = !scanning) {
@@ -155,7 +158,7 @@ fun LocalFilesScreen(
                         DropdownMenuItem(text = { Text("Browse Music/Groovio folder") }, onClick = {
                             options = false; openFolder()
                         })
-                        DropdownMenuItem(text = { Text("Export downloads to phone folder") }, onClick = {
+                        DropdownMenuItem(text = { Text("Export downloads to Music/Groovio") }, onClick = {
                             options = false
                             if (!exporting) scope.launch {
                                 exporting = true
@@ -197,9 +200,9 @@ fun LocalFilesScreen(
         }
         Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("All", "Downloads", "On this phone").forEach { option ->
+            listOf("All", "Downloads", "Local").forEach { option ->
                 FilterChip(selected = selected == option, onClick = { selected = option },
-                    label = { Text(option) }, shape = RoundedCornerShape(40.dp),
+                    label = { Text(if (option == "Local") localLabel else option) }, shape = RoundedCornerShape(40.dp),
                     colors = FilterChipDefaults.filterChipColors(
                         containerColor = GroovioColors.SurfaceHigh,
                         selectedContainerColor = GroovioColors.Accent,
@@ -215,7 +218,7 @@ fun LocalFilesScreen(
         note?.let { Text(it, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
             color = GroovioColors.TextMuted) }
         LazyColumn(Modifier.weight(1f)) {
-            if (selected != "On this phone") {
+            if (selected != "Local") {
                 item {
                     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -232,7 +235,10 @@ fun LocalFilesScreen(
                     StoredTrackRow(track, playing = track.mediaId == currentMediaId,
                         onClick = { onPlay(visible, visible.indexOfFirst { it.mediaId == track.mediaId }) },
                         onLongClick = { onMore(track) }, trailing = {
-                            IconButton(onClick = { deleting = track }) {
+                            if (desktop) IconButton(onClick = { onMore(track) }) {
+                        Icon(Icons.Default.MoreVert, "Options for ${track.title}")
+                    }
+                    IconButton(onClick = { deleting = track }) {
                                 Icon(Icons.Default.DeleteOutline, "Remove downloaded ${track.title}")
                             }
                         })
@@ -242,13 +248,13 @@ fun LocalFilesScreen(
                 item {
                     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text("On this phone", style = MaterialTheme.typography.titleLarge,
+                        Text(localLabel, style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         Text("${imported.size}", color = GroovioColors.TextMuted)
                     }
                 }
                 if (imported.isEmpty()) item {
-                    Text(if (scanning) "Scanning phone music…" else
+                    Text(if (scanning) "Scanning local music…" else
                         "Use Add music to import MP3, FLAC and other audio files.",
                         color = GroovioColors.TextMuted, modifier = Modifier.padding(20.dp))
                 }

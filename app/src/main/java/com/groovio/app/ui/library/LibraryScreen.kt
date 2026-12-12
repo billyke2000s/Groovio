@@ -72,6 +72,7 @@ import kotlinx.coroutines.launch
 import com.groovio.app.data.TrackEntity
 import com.groovio.app.data.onlineTrackEntity
 import com.groovio.app.ui.motion.groovioCombinedClickable
+import com.groovio.app.ui.LocalDesktopWorkspace
 import com.groovio.app.ui.theme.GroovioColors
 
 /** Library sub-view, kept as a string so it survives configuration changes. */
@@ -152,7 +153,8 @@ private fun LibraryRoot(
     val followed by vm.followed.collectAsState()
     val savedSpoken by vm.savedSpoken.collectAsState()
     var filter by rememberSaveable { mutableStateOf<String?>(null) }
-    var grid by rememberSaveable { mutableStateOf(false) }
+    val desktop = LocalDesktopWorkspace.current != null
+    var grid by rememberSaveable { mutableStateOf(desktop) }
     var alphabetical by rememberSaveable { mutableStateOf(false) }
 
     // These are real saved collections and listening contexts, not the individual song history.
@@ -234,7 +236,11 @@ private fun LibraryRoot(
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
 
     LazyVerticalGrid(
-        columns = GridCells.Fixed(if (grid) 3 else 1),
+        columns = when {
+            desktop && grid -> GridCells.Adaptive(148.dp)
+            grid -> GridCells.Fixed(3)
+            else -> GridCells.Fixed(1)
+        },
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = if (grid) 12.dp else 0.dp, end = if (grid) 12.dp else 0.dp, bottom = 18.dp),
         horizontalArrangement = Arrangement.spacedBy(if (grid) 12.dp else 0.dp),
@@ -245,7 +251,7 @@ private fun LibraryRoot(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Your Library", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                IconButton(onClick = onSearch) { Icon(Icons.Default.Search, "Search Groovio") }
+                if (!desktop) IconButton(onClick = onSearch) { Icon(Icons.Default.Search, "Search Groovio") }
             }
         }
         item(span = full) {
@@ -323,8 +329,11 @@ private fun CollectionTile(
         ) { if (artwork != null) com.groovio.app.ui.player.GroovioArtwork(model = artwork, contentDescription = null,
             contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
             else Icon(icon, contentDescription = null, tint = GroovioColors.Accent, modifier = Modifier.size(40.dp)) }
-        Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(top = 6.dp))
+            CollectionOptions(title, onLongClick)
+        }
         Text(subtitle, color = GroovioColors.TextMuted, fontSize = 12.sp, maxLines = 1)
     }
 }
@@ -350,6 +359,16 @@ private fun CollectionRow(
         Column(Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, color = GroovioColors.TextMuted, fontSize = 13.sp)
+        }
+        CollectionOptions(title, onLongClick)
+    }
+}
+
+@Composable
+private fun CollectionOptions(title: String, onOptions: (() -> Unit)?) {
+    if (LocalDesktopWorkspace.current != null && onOptions != null) {
+        IconButton(onClick = onOptions, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Default.MoreVert, "Options for $title")
         }
     }
 }
@@ -377,7 +396,7 @@ private fun LikedSongs(
         ListHeader("Liked songs", onBack)
         DownloadCollectionButton(liked) { onPlay(liked, 0) }
         if (liked.isEmpty()) {
-            Text("Tap the heart in the player to save songs here.", color = GroovioColors.TextMuted,
+            Text("Use the heart in the player to save songs here.", color = GroovioColors.TextMuted,
                 modifier = Modifier.padding(20.dp))
         }
         LazyColumn(Modifier.fillMaxSize()) {

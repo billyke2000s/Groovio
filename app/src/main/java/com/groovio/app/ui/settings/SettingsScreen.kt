@@ -70,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.groovio.app.GroovioApplication
+import com.groovio.app.ui.LocalDesktopWorkspace
 import com.groovio.app.ui.theme.GroovioColors
 import kotlinx.coroutines.launch
 
@@ -86,6 +87,7 @@ fun SettingsScreen(
     onSignInYouTube: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
+    val desktop = LocalDesktopWorkspace.current != null
     val context = LocalContext.current
     val app = context.applicationContext as GroovioApplication
     val settings = app.settings
@@ -187,8 +189,9 @@ fun SettingsScreen(
         onClearHistory={confirmClearHistory=true},
         onClearAudio={ scope.launch { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.groovio.app.playback.AudioCache.clear(context) };note="Audio cache cleared" } },
         onClearImages={context.imageLoader.memoryCache?.clear();context.imageLoader.diskCache?.clear();note="Image cache cleared"},
-        accountAvailable=true,youtubeSignedIn=youtubeSignedIn,onSignInYouTube=onSignInYouTube,onSignOut={confirmSignOut=true},
-        showExperimental=true,onSource={context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/billyke2000s/Groovio")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))})
+        accountAvailable=!desktop,youtubeSignedIn=youtubeSignedIn,onSignInYouTube=onSignInYouTube,onSignOut={confirmSignOut=true},
+        showExperimental=!desktop,onWindowsAudio=if (desktop) ({ com.groovio.app.ui.player.openOutputSwitcher(context) }) else null,
+        onSource={context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/billyke2000s/Groovio")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))})
 
     if (showSleep) AlertDialog(onDismissRequest = { showSleep = false }, title = { Text("Sleep timer") },
         text = { Column {
@@ -213,7 +216,7 @@ fun SettingsScreen(
         }) { Text("Remove") } }, dismissButton = { TextButton(onClick = { confirmDeleteDownloads = false }) { Text("Cancel") } })
     pendingBackup?.let { text ->
         AlertDialog(onDismissRequest = { pendingBackup = null }, title = { Text("Restore this backup?") },
-            text = { Text("Likes and playlists are added to your library. Settings are restored. Existing playlists stay; restoring twice creates copies. Local files may need to be picked again on a new phone.") },
+            text = { Text("Likes and playlists are added to your library. Settings are restored. Existing playlists stay; restoring twice creates copies. Local files may need to be picked again on another device.") },
             confirmButton = { TextButton(onClick = {
                 pendingBackup = null
                 scope.launch {
@@ -235,7 +238,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { confirmClearHistory = false },
             title = { Text("Clear listening history?") },
-            text = { Text("Recently played and recommendations based on it are removed from this phone. Likes and playlists stay.") },
+            text = { Text("Recently played and recommendations based on it are removed from this device. Likes and playlists stay.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClearHistory = false

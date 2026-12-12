@@ -28,6 +28,9 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import android.content.res.Configuration
 import com.groovio.app.GroovioApplication
 import com.groovio.app.ui.GroovioApp
+import com.groovio.app.ui.LocalDesktopWorkspace
+import com.groovio.app.ui.WorkspacePage
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.groovio.app.ui.theme.GroovioTheme
 import com.groovio.app.online.SpotifyLinks
 import com.groovio.app.playback.PlayerViewModel
@@ -89,17 +92,27 @@ fun main(args:Array<String>) {
         }
     }
     val back=BackStack()
+    val workspacePage = MutableStateFlow<Pair<WorkspacePage?, Boolean>>(null to false)
+
     val responsiveness=UiResponsiveness(File(logRoot,if(smoke)"smoke-performance.log" else "performance.log"))
     try {
         application {
+            val player: PlayerViewModel = viewModel(viewModelStoreOwner = owner)
+            val workspace = remember(player) {
+                WindowsWorkspace(player) { page, wide -> workspacePage.value = page to wide }
+            }
+            val screen = remember { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }
+            val startWidth = minOf(1160, screen.width - 32)
+            val startHeight = minOf(760, screen.height - 48)
             DisposableEffect(Unit){
                 NativeUpdateGate.exitApplication={exitApplication()}
                 onDispose{NativeUpdateGate.exitApplication=null}
             }
-            Window(onCloseRequest={exitApplication()},title="Groovio",state=rememberWindowState(width=460.dp,height=720.dp),onPreviewKeyEvent={
-                if(it.type==KeyEventType.KeyDown && it.key==Key.Escape)back.back() else false
+            Window(onCloseRequest={exitApplication()},title="Groovio",state=rememberWindowState(width=startWidth.dp,height=startHeight.dp),onPreviewKeyEvent={
+                workspace.handleKey(it) || (it.type == KeyEventType.KeyDown && it.key == Key.Escape && back.back())
             }) {
                 DisposableEffect(window) {
+                    window.minimumSize = java.awt.Dimension(620, 480)
                     window.iconImages=listOf(16,32,48,64,128,256).map { com.groovio.desktop.WindowsBrand.image(it) }
                     val listener=object:WindowAdapter(){
                         override fun windowActivated(e:WindowEvent){app.connectivity.recheck()}
@@ -108,7 +121,7 @@ fun main(args:Array<String>) {
                     app.connectivity.recheck()
                     onDispose{window.removeWindowListener(listener)}
                 }
-                CompositionLocalProvider(LocalContext provides app,LocalViewModelStoreOwner provides owner,LocalDesktopBackStack provides back) {
+                CompositionLocalProvider(LocalContext provides app,LocalViewModelStoreOwner provides owner,LocalDesktopBackStack provides back, LocalDesktopWorkspace provides workspace) {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                         val orientation=if(maxWidth>maxHeight)Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
                         CompositionLocalProvider(LocalConfiguration provides Configuration(orientation)) {
@@ -130,7 +143,49 @@ fun main(args:Array<String>) {
                                             vm.state.first { s->if(s.error!=null)error(s.error!!);s.connected }
                                             delay(1200)
                                             check(window.isShowing){"Original Compose window is not showing"}
-                                            note("Original interface composed; direct Windows playback connected")
+                                            workspacePage.first { it == (WorkspacePage.HOME to true) }
+                                            fun capture(name: String) {
+                                                runCatching {
+                                                    val point = window.locationOnScreen
+                                                    val bounds = java.awt.Rectangle(point.x, point.y, window.width, window.height)
+                                                    val image = java.awt.Robot().createScreenCapture(bounds)
+                                                    javax.imageio.ImageIO.write(image, "png", File(logRoot, name))
+                                                }.onFailure { note("Screenshot unavailable: ${it.message}") }
+                                            }
+                                            fun shortcut(key: Int) {
+                                                java.awt.Robot().apply {
+                                                    keyPress(java.awt.event.KeyEvent.VK_CONTROL)
+                                                    keyPress(key)
+                                                    keyRelease(key)
+                                                    keyRelease(java.awt.event.KeyEvent.VK_CONTROL)
+                                                }
+                                            }
+                                            capture("desktop-home.png")
+                                            window.toFront()
+                                            window.requestFocus()
+                                            delay(300)
+                                            shortcut(java.awt.event.KeyEvent.VK_K)
+                                            workspacePage.first { it.first == WorkspacePage.SEARCH }
+                                            delay(450)
+                                            capture("desktop-search.png")
+                                            shortcut(java.awt.event.KeyEvent.VK_2)
+                                            workspacePage.first { it.first == WorkspacePage.LIBRARY }
+                                            delay(450)
+                                            capture("desktop-library.png")
+                                            shortcut(java.awt.event.KeyEvent.VK_COMMA)
+                                            workspacePage.first { it.first == WorkspacePage.SETTINGS }
+                                            delay(450)
+                                            capture("desktop-settings.png")
+                                            window.setSize(760, 600)
+                                            workspacePage.first { it == (WorkspacePage.SETTINGS to false) }
+                                            delay(350)
+                                            capture("desktop-compact.png")
+                                            window.setSize(startWidth, startHeight)
+                                            workspacePage.first { it == (WorkspacePage.SETTINGS to true) }
+                                            shortcut(java.awt.event.KeyEvent.VK_1)
+                                            workspacePage.first { it.first == WorkspacePage.HOME }
+                                            note("PASS: desktop navigation shortcuts and wide/compact layouts")
+
                                             val file=File(smokeRoot!!,"smoke.wav")
                                             val bytes=ByteArray(16000*2*12)
                                             javax.sound.sampled.AudioInputStream(bytes.inputStream(),javax.sound.sampled.AudioFormat(16000f,16,1,true,false),bytes.size/2L).use{
@@ -142,15 +197,11 @@ fun main(args:Array<String>) {
                                             vm.positionMs.first { it>=250L }
                                             vm.seekTo(6_000)
                                             vm.positionMs.first { it in 6_250L..8_000L }
-                                            vm.togglePlay()
+                                            shortcut(java.awt.event.KeyEvent.VK_SPACE)
                                             vm.state.first { !it.isPlaying }
                                             check(uncaught.get()==null){"Unhandled exception during original UI startup"}
                                             note("PASS: direct Windows host, original Compose root, native playback coordinator, local VLC playback, seek and pause")
-                                            runCatching {
-                                                val point=window.locationOnScreen
-                                                val capture=java.awt.Robot().createScreenCapture(java.awt.Rectangle(point.x,point.y,window.width,window.height))
-                                                javax.imageio.ImageIO.write(capture,"png",File(logRoot,"original-ui-smoke.png"))
-                                            }
+
                                         }
                                         exitApplication()
                                     }catch(e:Throwable){note(e.stackTraceToString());kotlin.system.exitProcess(1)}

@@ -77,14 +77,17 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private var controller: androidx.media3.exoplayer.ExoPlayer? = null
     private val playback = WindowsPlayback(app as GroovioApplication)
-    private val volumePreferences=app.getSharedPreferences("windows_player",0)
-    private val _desktopVolume=MutableStateFlow(volumePreferences.getFloat("volume",1f).coerceIn(0f,1f))
-    val desktopVolume=_desktopVolume.asStateFlow()
-    fun setDesktopVolume(value:Float){
-        val v=value.coerceIn(0f,1f)
-        _desktopVolume.value=v
-        controller?.setUserGain(v)
-        volumePreferences.edit().putFloat("volume",v).apply()
+    private val volumePreferences = app.getSharedPreferences("windows_player", 0)
+    private val _desktopVolume = MutableStateFlow(volumePreferences.getFloat("volume", 1f).coerceIn(0f, 1f))
+    val desktopVolume = _desktopVolume.asStateFlow()
+
+    fun changeDesktopVolume(value: Float) {
+        _desktopVolume.value = value.coerceIn(0f, 1f)
+        controller?.setUserGain(_desktopVolume.value)
+    }
+
+    fun saveDesktopVolume() {
+        volumePreferences.edit().putFloat("volume", _desktopVolume.value).apply()
     }
 
     private val listener = object : Player.Listener {

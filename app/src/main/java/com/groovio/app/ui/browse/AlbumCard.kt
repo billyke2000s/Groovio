@@ -56,11 +56,12 @@ import com.groovio.app.ui.theme.GroovioColors
 
 /** Square album card used in shelves. */
 @Composable
-fun AlbumCard(album: OnlineAlbum, onClick: () -> Unit) {
-    Column(Modifier.width(140.dp).groovioClickable(onClickLabel = "Open ${album.title}", onClick = onClick)) {
+fun AlbumCard(album: OnlineAlbum, fillCell: Boolean = false, onClick: () -> Unit) {
+    val width = if (fillCell) Modifier.fillMaxWidth() else Modifier.width(140.dp)
+    Column(width.groovioClickable(onClickLabel = "Open ${album.title}", onClick = onClick)) {
         GroovioArtwork(
             model = album.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.size(140.dp).clip(RoundedCornerShape(6.dp)).background(GroovioColors.ArtworkFallback),
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(6.dp)).background(GroovioColors.ArtworkFallback),
         )
         Text(album.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
