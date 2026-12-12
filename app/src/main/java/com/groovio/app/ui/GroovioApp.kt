@@ -197,7 +197,7 @@ fun GroovioApp(
                 if (offline) {
                     androidx.compose.material3.TextButton(
                         onClick = { nav.navigate(Routes.DOWNLOADS) { launchSingleTop = true } },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = if (desktop != null) Modifier.padding(start = 8.dp) else Modifier.fillMaxWidth(),
                     ) {
                         Text(if (downloaded.isNotEmpty()) "Offline · ${downloaded.size} saved songs · Open Your music"
                             else "Offline · Open Your music")

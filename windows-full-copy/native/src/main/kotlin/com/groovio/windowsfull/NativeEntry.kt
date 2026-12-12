@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Window
@@ -39,6 +38,9 @@ import com.groovio.app.playback.PlayerViewModel
 import com.groovio.app.ui.home.HomeViewModel
 import com.groovio.app.ui.library.LibraryViewModel
 import com.groovio.app.ui.search.SearchViewModel
+import java.awt.KeyboardFocusManager
+import java.awt.KeyEventDispatcher
+import java.awt.event.KeyEvent
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import kotlinx.coroutines.cancel
@@ -110,18 +112,29 @@ fun main(args:Array<String>) {
                 NativeUpdateGate.exitApplication={exitApplication()}
                 onDispose{NativeUpdateGate.exitApplication=null}
             }
-            Window(onCloseRequest={exitApplication()},title="Groovio",state=rememberWindowState(position = WindowPosition(Alignment.Center), width=startWidth.dp,height=startHeight.dp),onPreviewKeyEvent={
-                workspace.handleKey(it) || (it.type == KeyEventType.KeyDown && it.key == Key.Escape && back.back())
-            }) {
+            Window(
+                onCloseRequest = { exitApplication() },
+                title = "Groovio",
+                state = rememberWindowState(position = WindowPosition(Alignment.Center), width = startWidth.dp, height = startHeight.dp),
+            ) {
                 DisposableEffect(window) {
                     window.minimumSize = java.awt.Dimension(620, 480)
                     window.iconImages=listOf(16,32,48,64,128,256).map { com.groovio.desktop.WindowsBrand.image(it) }
                     val listener=object:WindowAdapter(){
                         override fun windowActivated(e:WindowEvent){app.connectivity.recheck()}
                     }
+                    val keyboard = KeyboardFocusManager.getCurrentKeyboardFocusManager()
+                    val dispatcher = KeyEventDispatcher { event ->
+                        keyboard.focusedWindow == window && (workspace.handleKey(event) ||
+                            (event.id == KeyEvent.KEY_PRESSED && event.keyCode == KeyEvent.VK_ESCAPE && back.back()))
+                    }
                     window.addWindowListener(listener)
+                    keyboard.addKeyEventDispatcher(dispatcher)
                     app.connectivity.recheck()
-                    onDispose{window.removeWindowListener(listener)}
+                    onDispose {
+                        keyboard.removeKeyEventDispatcher(dispatcher)
+                        window.removeWindowListener(listener)
+                    }
                 }
                 CompositionLocalProvider(LocalContext provides app,LocalViewModelStoreOwner provides owner,LocalDesktopBackStack provides back, LocalDesktopWorkspace provides workspace) {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -155,14 +168,11 @@ fun main(args:Array<String>) {
                                                 }.onFailure { note("Screenshot unavailable: ${it.message}") }
                                             }
                                             fun shortcut(key: Int, shift: Boolean = false) {
-                                                java.awt.Robot().apply {
-                                                    keyPress(java.awt.event.KeyEvent.VK_CONTROL)
-                                                    if (shift) keyPress(java.awt.event.KeyEvent.VK_SHIFT)
-                                                    keyPress(key)
-                                                    keyRelease(key)
-                                                    if (shift) keyRelease(java.awt.event.KeyEvent.VK_SHIFT)
-                                                    keyRelease(java.awt.event.KeyEvent.VK_CONTROL)
-                                                }
+                                                val modifiers = KeyEvent.CTRL_DOWN_MASK or (if (shift) KeyEvent.SHIFT_DOWN_MASK else 0)
+                                                val event = KeyEvent(window, KeyEvent.KEY_PRESSED, System.currentTimeMillis(),
+                                                    modifiers, key, KeyEvent.CHAR_UNDEFINED)
+                                                // CI can take a screenshot without owning the OS foreground input.
+                                                check(workspace.handleKey(event)) { "Shortcut not handled: ${KeyEvent.getKeyText(key)}" }
                                             }
                                             window.toFront()
                                             window.requestFocus()
@@ -170,14 +180,17 @@ fun main(args:Array<String>) {
                                             capture("desktop-home.png")
                                             shortcut(java.awt.event.KeyEvent.VK_K)
                                             workspacePage.first { it.first == WorkspacePage.SEARCH }
+                                            note("Desktop search shown")
                                             delay(450)
                                             capture("desktop-search.png")
                                             shortcut(java.awt.event.KeyEvent.VK_2)
                                             workspacePage.first { it.first == WorkspacePage.LIBRARY }
+                                            note("Desktop library shown")
                                             delay(450)
                                             capture("desktop-library.png")
                                             shortcut(java.awt.event.KeyEvent.VK_COMMA)
                                             workspacePage.first { it.first == WorkspacePage.SETTINGS }
+                                            note("Desktop settings shown")
                                             delay(450)
                                             capture("desktop-settings.png")
                                             window.setSize(760, 600)
@@ -188,6 +201,7 @@ fun main(args:Array<String>) {
                                             workspacePage.first { it == (WorkspacePage.SETTINGS to true) }
                                             shortcut(java.awt.event.KeyEvent.VK_O)
                                             workspacePage.first { it.first == WorkspacePage.FILES }
+                                            note("Desktop files shown")
                                             delay(450)
                                             capture("desktop-local-music.png")
                                             shortcut(java.awt.event.KeyEvent.VK_1)
@@ -209,10 +223,12 @@ fun main(args:Array<String>) {
                                             vm.state.first { !it.isPlaying }
                                             shortcut(java.awt.event.KeyEvent.VK_P, shift = true)
                                             workspacePage.first { it.first == WorkspacePage.PLAYER }
+                                            note("Desktop player shown")
                                             delay(500)
                                             capture("desktop-player.png")
                                             shortcut(java.awt.event.KeyEvent.VK_Q, shift = true)
                                             workspacePage.first { it.first == WorkspacePage.QUEUE }
+                                            note("Desktop queue shown")
                                             delay(450)
                                             capture("desktop-queue.png")
                                             check(uncaught.get()==null){"Unhandled exception during original UI startup"}

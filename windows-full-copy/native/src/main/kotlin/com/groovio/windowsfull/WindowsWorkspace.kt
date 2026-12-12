@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,7 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.*
+import java.awt.event.KeyEvent
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
@@ -55,23 +56,23 @@ internal class WindowsWorkspace(
     private var keyboardTransport: WorkspaceTransport? = null
 
     fun handleKey(event: KeyEvent): Boolean {
-        if (event.type != KeyEventType.KeyDown) return false
+        if (event.id != KeyEvent.KEY_PRESSED) return false
         val nav = keyboardNavigation ?: return false
-        if (event.isAltPressed && event.key == Key.DirectionLeft) {
+        if (event.isAltPressed && event.keyCode == KeyEvent.VK_LEFT) {
             val back = nav.back ?: return false
             back()
             return true
         }
         if (!event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return false
-        when (event.key) {
-            Key.K -> nav.open(WorkspacePage.SEARCH)
-            Key.One -> nav.open(WorkspacePage.HOME)
-            Key.Two -> nav.open(WorkspacePage.LIBRARY)
-            Key.Comma -> nav.open(WorkspacePage.SETTINGS)
-            Key.O -> nav.open(WorkspacePage.FILES)
-            Key.P -> if (event.isShiftPressed) nav.open(WorkspacePage.PLAYER) else return false
-            Key.Q -> if (event.isShiftPressed) nav.open(WorkspacePage.QUEUE) else return false
-            Key.Spacebar -> {
+        when (event.keyCode) {
+            KeyEvent.VK_K -> nav.open(WorkspacePage.SEARCH)
+            KeyEvent.VK_1 -> nav.open(WorkspacePage.HOME)
+            KeyEvent.VK_2 -> nav.open(WorkspacePage.LIBRARY)
+            KeyEvent.VK_COMMA -> nav.open(WorkspacePage.SETTINGS)
+            KeyEvent.VK_O -> nav.open(WorkspacePage.FILES)
+            KeyEvent.VK_P -> if (event.isShiftPressed) nav.open(WorkspacePage.PLAYER) else return false
+            KeyEvent.VK_Q -> if (event.isShiftPressed) nav.open(WorkspacePage.QUEUE) else return false
+            KeyEvent.VK_SPACE -> {
                 val transport = keyboardTransport ?: return false
                 if (!transport.state.hasItem) return false
                 transport.playPause()
@@ -255,27 +256,50 @@ private fun TransportBar(
                         } else onVolume(lastVolume)
                         saveVolume()
                     })
-                if (showVolumeSlider) Slider(
-                    value = volume, onValueChange = onVolume, onValueChangeFinished = saveVolume,
-                    modifier = Modifier.width(76.dp).semantics { contentDescription = "Volume" },
+                if (showVolumeSlider) TransportSlider(
+                    value = volume, label = "Volume", onChange = onVolume, onCommit = saveVolume,
+                    modifier = Modifier.width(78.dp),
                 )
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(PlaybackText.time((duration * ratio).toLong()), style = MaterialTheme.typography.labelSmall, color = Colors.TextMuted)
-            Slider(
-                value = ratio, enabled = duration > 0,
-                onValueChange = { dragged = it },
-                onValueChangeFinished = {
+            TransportSlider(
+                value = ratio, label = "Playback position", enabled = duration > 0,
+                onChange = { dragged = it },
+                onCommit = {
                     dragged?.let { transport.seek((it * duration).toLong()) }
                     dragged = null
                 },
-                modifier = Modifier.weight(1f).height(32.dp).padding(horizontal = 8.dp)
-                    .semantics { contentDescription = "Playback position" },
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
             )
             Text(PlaybackText.time(duration), style = MaterialTheme.typography.labelSmall, color = Colors.TextMuted)
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TransportSlider(
+    value: Float,
+    label: String,
+    onChange: (Float) -> Unit,
+    onCommit: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    Slider(
+        value = value, onValueChange = onChange, onValueChangeFinished = onCommit, enabled = enabled,
+        modifier = modifier.height(32.dp).semantics { contentDescription = label },
+        thumb = {
+            Box(Modifier.size(11.dp).background(if (enabled) Colors.Text else Colors.SurfaceHigh, CircleShape))
+        },
+        track = {
+            Box(Modifier.fillMaxWidth().height(4.dp).background(Colors.SurfaceHigh, CircleShape)) {
+                if (value > 0f) Box(Modifier.fillMaxWidth(value).fillMaxHeight().background(Colors.Accent, CircleShape))
+            }
+        },
+    )
 }
 
 @Composable

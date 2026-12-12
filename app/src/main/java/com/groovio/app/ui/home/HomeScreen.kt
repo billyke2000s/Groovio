@@ -109,11 +109,12 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
     localFilesLabel: String = "Phone files",
 ) {
+    val desktop = LocalDesktopWorkspace.current != null
     val homeCollections = visibleCollectionsForHome(recentCollections, filter)
     val firstRun = recent.isEmpty() && likedCount == 0 && playlists.isEmpty() && homeCollections.isEmpty()
     val tiles = buildList {
         // Always-visible entry point in addition to the header folder icon.
-        add(Tile("local-files", "Your music", Icons.Default.FolderOpen, null, onClick = onOpenFiles))
+        if (!desktop) add(Tile("local-files", "Your music", Icons.Default.FolderOpen, null, onClick = onOpenFiles))
         homeCollections.filter {
             HomeCardPolicy.visible(hiddenHomeCards, "quick", it.id)
         }.take(5).forEach { c ->
@@ -133,7 +134,6 @@ fun HomeScreen(
         }
     }.take(6)
 
-    val desktop = LocalDesktopWorkspace.current != null
     BoxWithConstraints(modifier.fillMaxSize()) {
     val columns = if (desktop) desktopShelfColumns(maxWidth) else 0
     val quickColumns = if (desktop && maxWidth >= 780.dp) 3 else 2
@@ -141,7 +141,7 @@ fun HomeScreen(
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                GroovioHomeMark(Modifier.padding(end = 10.dp).size(30.dp))
+                if (!desktop) GroovioHomeMark(Modifier.padding(end = 10.dp).size(30.dp))
                 Text(greeting(), fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 if (!desktop) {
                     androidx.compose.material3.IconButton(onClick = onOpenFiles) {
