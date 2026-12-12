@@ -141,7 +141,7 @@ fun main(args:Array<String>) {
                                             vm.state.first { s->if(s.error!=null)error(s.error!!);s.isPlaying }
                                             vm.positionMs.first { it>=250L }
                                             vm.seekTo(6_000)
-                                            vm.positionMs.first { it in 5_500L..8_000L }
+                                            vm.positionMs.first { it in 6_250L..8_000L }
                                             vm.togglePlay()
                                             vm.state.first { !it.isPlaying }
                                             check(uncaught.get()==null){"Unhandled exception during original UI startup"}
