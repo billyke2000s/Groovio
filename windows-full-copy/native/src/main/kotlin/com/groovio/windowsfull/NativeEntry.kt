@@ -96,7 +96,7 @@ fun main(args:Array<String>) {
                 NativeUpdateGate.exitApplication={exitApplication()}
                 onDispose{NativeUpdateGate.exitApplication=null}
             }
-            Window(onCloseRequest={exitApplication()},title="Groovio",state=rememberWindowState(width=1200.dp,height=800.dp),onPreviewKeyEvent={
+            Window(onCloseRequest={exitApplication()},title="Groovio",state=rememberWindowState(width=460.dp,height=720.dp),onPreviewKeyEvent={
                 if(it.type==KeyEventType.KeyDown && it.key==Key.Escape)back.back() else false
             }) {
                 DisposableEffect(window) {
@@ -140,10 +140,12 @@ fun main(args:Array<String>) {
                                             vm.playStored(listOf(com.groovio.app.data.TrackEntity(uri.toString(),"Windows startup audio test","Groovio",null)),0)
                                             vm.state.first { s->if(s.error!=null)error(s.error!!);s.isPlaying }
                                             vm.positionMs.first { it>=250L }
+                                            vm.seekTo(6_000)
+                                            vm.positionMs.first { it in 5_500L..8_000L }
                                             vm.togglePlay()
                                             vm.state.first { !it.isPlaying }
                                             check(uncaught.get()==null){"Unhandled exception during original UI startup"}
-                                            note("PASS: direct Windows host, original Compose root, native playback coordinator, local VLC playback and pause")
+                                            note("PASS: direct Windows host, original Compose root, native playback coordinator, local VLC playback, seek and pause")
                                             runCatching {
                                                 val point=window.locationOnScreen
                                                 val capture=java.awt.Robot().createScreenCapture(java.awt.Rectangle(point.x,point.y,window.width,window.height))

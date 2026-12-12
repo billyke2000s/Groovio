@@ -1,7 +1,7 @@
 name: Windows original-source native adaptation
 on:
   push:
-    branches: [main]
+    branches: [main, windows-rebuild]
     paths:
       - 'app/**'
       - 'windows-full-copy/native/**'
@@ -192,9 +192,10 @@ jobs:
           if ($images.Count -ne 2) { throw 'Reinstallation did not stage a separate version' }
           $new = $images | Where-Object { $_.FullName -ne $first[0].FullName } | Select-Object -First 1
           $exe = Join-Path $new.FullName 'Groovio.exe'
+          $log = Join-Path $env:LOCALAPPDATA 'Groovio/native/logs/smoke-startup.log'
+          if (Test-Path $log) { Remove-Item $log }
           $app = Start-Process $exe -ArgumentList '--ui-smoke-test' -PassThru
           if (!$app.WaitForExit(60000)) { $app.Kill(); throw 'Installed Groovio startup timed out' }
-          $log = Join-Path $env:LOCALAPPDATA 'Groovio/native/logs/smoke-startup.log'
           if ($app.ExitCode -ne 0 -or !(Test-Path $log) -or !(Select-String -Path $log -Pattern 'PASS: direct Windows host' -Quiet)) {
             if (Test-Path $log) { Get-Content $log }
             throw 'Installed Groovio did not pass startup verification'

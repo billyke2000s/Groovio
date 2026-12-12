@@ -1,28 +1,34 @@
-# Native original-app adaptation
+# Groovio for Windows
 
-The application target includes every original Android Kotlin/Java file, including the original GroovioApp and MainActivity. It has no replacement UI and no emulator. The only generated-source edit currently permitted is the Room database factory; the build checks all other source files byte-for-byte. The Android app directory is not modified.
+The Windows build uses the Android app's Compose screens and navigation directly.
+It opens in a resizable portrait window so Home, Search, Library and the player
+use the familiar Android layout at launch. The build checks that every staged
+Compose source file is byte-for-byte identical to its Android source.
 
-The native entry point calls the original GroovioApplication and GroovioApp with the original four view models. Compose Desktop, its navigation/lifecycle libraries, and the desktop Room/SQLite backend replace Android-only binaries. The Windows context implementation provides private files, preferences and network profile observation. MediaItem/MediaMetadata are limited queue-record compatibility types, not a fake player. Original settings, collection history, spoken library, recommendations, library queries, repository, backup and queue code are reused. The independent backendVerification test compiles only those original backend classes, and is not an application build or a release.
+Windows uses Compose Desktop with a direct LibVLC playback backend and an
+asynchronous audio worker. The existing Windows Room library, downloads,
+preferences and update handling are retained. The JVM host supplies Windows file
+pickers, storage, artwork and connectivity. No Android emulator is installed.
 
-Remaining platform work: Media3 controller/service and audio engine, Android activity/intent and content provider APIs, WorkManager downloads, platform resource and artwork loaders, Android account web view, widget and native media sessions, updates. Do not exclude screens to silence compilation errors. The full-native compiler job deliberately fails if any original source cannot compile; logs are uploaded for the next backend adaptation. No executable is published from this target until the actual original UI launches and playback is tested. The existing full-copy packaging experiment and the previous working desktop target remain separate.
+## Build and verification
 
-The newer Room parser reserves the alias 'last'; the Windows staged copy renames it to 'last_played' without changing the queries. A Windows one-time-work scheduler now provides persisted request, constraints, retries, progress and cancellation APIs used by the original offline workers. It runs only while Groovio is open, resuming queued work on the next launch. Unit tests exercise the contract without contacting media providers; the complete worker integration still requires the file-access and application adapters.
+From the repository root on x64 Windows, with JDK 17 and 64-bit VLC available:
 
-A native VLC audio-output adapter has been added and a real local WAV playback/pause/seek test uses the same checksum-pinned VLC runtime as the earlier Windows build. It is not yet wired into the original Media3 controller/service contract. Original playback logic remains unchanged; full startup and streaming are still unverified.
+```powershell
+python windows-full-copy/native/prepare-fonts.py
+.\gradlew.bat -p windows-full-copy/native -PbackendVerification test
+.\gradlew.bat -p windows-full-copy/native installDist
+```
 
-Windows file access now provides the original PublicMusicFolder's scoped MediaStore API, persistent content identifiers, pending-file import/export and explicit file-picker grants. The original import/export code is included in backend tests unchanged. The default folder is the user's Music/Groovio directory; file grants must be issued by the desktop picker. Arbitrary file URIs are not accepted. Picker and full activity integration remain outstanding.
+The Windows Actions workflow launches the packaged EXE with an isolated profile
+and checks that it opens, plays a local WAV file, seeks and pauses. It repeats the
+test from the installed app after a no-reboot reinstall with old files locked.
+The workflow preserves the original red-CD setup artwork. Test installers are
+uploaded as Actions artifacts. Publishing requires manual dispatch from main.
 
-The native entry now invokes the original MainActivity.onCreate and renders its setContent callback. The desktop host provides the four original ViewModels through their factory, window activation to onResume, orientation, Escape dispatch and standard desktop open/save dialogs behind the existing ActivityResult contracts. The original navigation and screen functions are not edited. This integration still requires successful full compilation and launch verification.
-
-The native Media3-compatible player now supplies actual VLC audio output, a real queue/timeline, original listener events, seek, pause, repeat/shuffle, resolver calls and cancellation of stale requests. Original QueueOrder, AudioFormatLabel and AutoBrowseTree compile in the backend target. No stream header bypass is implemented, and unsupported requests are reported as errors. This is audio only; landscape video, cache and the session/service lifecycle integration are still missing. The native queue contract test uses real local WAV playback; its result is not yet known.
-
-The in-process MediaController and MediaLibraryService adapter connects the unchanged PlayerViewModel to the original GroovioPlaybackService and forwards its original set/add-media callbacks. Windows shutdown calls the original service's destruction callback. Android notification and broadcast descriptors are retained but do not register actual Windows notifications; Windows media controls, native effect bindings, video and range caching remain outstanding. The range cache factory currently passes the resolver through rather than claiming stream caching works.
-
-Added original-resource, typography, artwork, native effects, landscape video and widget compatibility APIs. Figtree is built from its pinned OFL upstream resource; existing screens remain in use. The Windows audio normalisation filter applies at the next media open. The Android login, Android home-screen widget and APK update operations are deliberately unavailable, not fake successes; native update publishing and OS media controls still require their own implementation. The generated Windows copy of UpdateChecker blocks Android releases; app/src remains unchanged. Video, artwork and these adapters require full compile and launch verification.
-
-The full-native job now packages the actual original-source jar with the JVM and VLC, starts its packaged Windows EXE against an isolated profile, and requires the original MainActivity, Compose root, PlayerViewModel, playback service, local file playback and pause to pass before creating an installer artifact. The normal per-user installer is separate from the older Windows port and rejects reboot-required exit codes. The default window has a portrait aspect ratio to preserve the Android app's default layout and can be resized. No new public release is created by this job.
-
-The native updater now reuses the existing digest-checked version-staging and rollback implementation, with its own native release tag and update payload. The staged Android UpdateChecker/UpdateInstaller entry points dispatch to this Windows implementation. The original UpdateSafety backup code writes to the scoped Windows Downloads/Groovio folder through the resolver. Native previews can only be published via explicit manual workflow dispatch after tests pass, and never enter Android or older desktop release channels. Account sign-in, OS media integration, and actual stream range caching are still incomplete. The updater has unit tests but its end-to-end release upgrade has not been verified.
+Live streaming and physical Windows rendering performance require separate
+verification. Android account sign-in, OS media controls and stream range
+caching are still incomplete on this Windows target.
 
 ## Windows responsiveness
 

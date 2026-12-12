@@ -15,8 +15,8 @@ val prepareOriginal by tasks.registering(Sync::class) {
     inputs.dir("platform-replacements")
     inputs.property("backendVerification",backendVerification)
     from(originalApp.resolve("java")) {
-        // Only the isolated backend test target has a filter. The actual application
-        // target always compiles ALL original Kotlin/Java sources, including GroovioApp.
+        // The Windows host replaces the Android activity and widget. All Compose
+        // screens are compiled from the Android source tree.
         if (!backendVerification) exclude("com/groovio/app/MainActivity.kt","com/groovio/app/widget/PlayerWidget.kt")
         if (backendVerification) include(
             "com/groovio/app/data/**", "com/groovio/app/online/**", "com/groovio/app/update/AvailableUpdate.kt",
@@ -73,21 +73,28 @@ val prepareOriginal by tasks.registering(Sync::class) {
             }
         }
         if (!backendVerification) {
-            mapOf("GroovioApp.kt" to "ui/GroovioApp.kt", "HomeScreen.kt" to "ui/home/HomeScreen.kt",
-                "AlbumCard.kt" to "ui/browse/AlbumCard.kt","WindowsChrome.kt" to "ui/WindowsChrome.kt","SharedSearchScreen.kt" to "ui/search/SharedSearchScreen.kt").forEach { (name,path) ->
-                file("platform-replacements/"+name).copyTo(staged.get().file("com/groovio/app/"+path).asFile,overwrite=true)
+            val androidOnly = setOf("com/groovio/app/MainActivity.kt", "com/groovio/app/widget/PlayerWidget.kt")
+            val platformFiles = androidOnly + setOf(
+                "com/groovio/app/playback/GroovioPlaybackService.kt",
+                "com/groovio/app/playback/PlayerViewModel.kt",
+                "com/groovio/app/data/LibraryDatabase.kt",
+                "com/groovio/app/update/UpdateChecker.kt",
+                "com/groovio/app/update/UpdateInstaller.kt",
+            )
+            val androidSources = originalApp.resolve("java")
+            val windowsSources = staged.get().asFile
+            fun sourcesUnder(root: File) = fileTree(root)
+                .matching { include("**/*.kt", "**/*.java") }
+                .files.associateBy { it.relativeTo(root).invariantSeparatorsPath }
+            val originalSources = sourcesUnder(androidSources)
+            val copiedSources = sourcesUnder(windowsSources)
+            check(copiedSources.keys == originalSources.keys - androidOnly) {
+                "Unexpected Windows source set. Extra: ${copiedSources.keys - originalSources.keys}. " +
+                    "Missing: ${originalSources.keys - copiedSources.keys - androidOnly}"
             }
-        }
-        val sourceFiles = fileTree(originalApp.resolve("java")).matching { include("**/*.kt", "**/*.java") }.files
-        if (!backendVerification) {
-            val copied = fileTree(staged).matching { include("**/*.kt", "**/*.java") }.files
-            check(copied.size == sourceFiles.size - 1) { "Unexpected missing original source files" }
-            sourceFiles.forEach { source ->
-                val relative = source.relativeTo(originalApp.resolve("java")).invariantSeparatorsPath
-                if (relative !in setOf("com/groovio/app/MainActivity.kt","com/groovio/app/widget/PlayerWidget.kt","com/groovio/app/playback/GroovioPlaybackService.kt","com/groovio/app/playback/PlayerViewModel.kt","com/groovio/app/data/LibraryDatabase.kt","com/groovio/app/update/UpdateChecker.kt","com/groovio/app/update/UpdateInstaller.kt","com/groovio/app/ui/GroovioApp.kt","com/groovio/app/ui/home/HomeScreen.kt","com/groovio/app/ui/browse/AlbumCard.kt","com/groovio/app/ui/search/SharedSearchScreen.kt")) {
-                    check(source.readBytes().contentEquals(staged.get().file(relative).asFile.readBytes())) {
-                        "Unexpected source change: $relative"
-                    }
+            (originalSources.keys - platformFiles).forEach { path ->
+                check(originalSources.getValue(path).readBytes().contentEquals(copiedSources.getValue(path).readBytes())) {
+                    "Unexpected Windows override of Android source: $path"
                 }
             }
         }
