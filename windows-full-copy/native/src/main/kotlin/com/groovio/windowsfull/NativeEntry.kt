@@ -152,11 +152,13 @@ fun main(args:Array<String>) {
                                                     javax.imageio.ImageIO.write(image, "png", File(logRoot, name))
                                                 }.onFailure { note("Screenshot unavailable: ${it.message}") }
                                             }
-                                            fun shortcut(key: Int) {
+                                            fun shortcut(key: Int, shift: Boolean = false) {
                                                 java.awt.Robot().apply {
                                                     keyPress(java.awt.event.KeyEvent.VK_CONTROL)
+                                                    if (shift) keyPress(java.awt.event.KeyEvent.VK_SHIFT)
                                                     keyPress(key)
                                                     keyRelease(key)
+                                                    if (shift) keyRelease(java.awt.event.KeyEvent.VK_SHIFT)
                                                     keyRelease(java.awt.event.KeyEvent.VK_CONTROL)
                                                 }
                                             }
@@ -182,6 +184,10 @@ fun main(args:Array<String>) {
                                             capture("desktop-compact.png")
                                             window.setSize(startWidth, startHeight)
                                             workspacePage.first { it == (WorkspacePage.SETTINGS to true) }
+                                            shortcut(java.awt.event.KeyEvent.VK_O)
+                                            workspacePage.first { it.first == WorkspacePage.FILES }
+                                            delay(450)
+                                            capture("desktop-local-music.png")
                                             shortcut(java.awt.event.KeyEvent.VK_1)
                                             workspacePage.first { it.first == WorkspacePage.HOME }
                                             note("PASS: desktop navigation shortcuts and wide/compact layouts")
@@ -199,6 +205,14 @@ fun main(args:Array<String>) {
                                             vm.positionMs.first { it in 6_250L..8_000L }
                                             shortcut(java.awt.event.KeyEvent.VK_SPACE)
                                             vm.state.first { !it.isPlaying }
+                                            shortcut(java.awt.event.KeyEvent.VK_P, shift = true)
+                                            workspacePage.first { it.first == WorkspacePage.PLAYER }
+                                            delay(500)
+                                            capture("desktop-player.png")
+                                            shortcut(java.awt.event.KeyEvent.VK_Q, shift = true)
+                                            workspacePage.first { it.first == WorkspacePage.QUEUE }
+                                            delay(450)
+                                            capture("desktop-queue.png")
                                             check(uncaught.get()==null){"Unhandled exception during original UI startup"}
                                             note("PASS: direct Windows host, original Compose root, native playback coordinator, local VLC playback, seek and pause")
 

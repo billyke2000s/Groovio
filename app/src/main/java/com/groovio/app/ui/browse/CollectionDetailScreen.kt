@@ -1,6 +1,7 @@
 package com.groovio.app.ui.browse
 
 import com.groovio.app.ui.GroovioBackHandler
+import com.groovio.app.ui.LocalDesktopWorkspace
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -42,9 +43,29 @@ fun CollectionDetailScreen(
     onOptions: (() -> Unit)? = null,
 ) {
     GroovioBackHandler(onBack = onBack)
+    val desktop = LocalDesktopWorkspace.current != null
     LazyColumn(Modifier.fillMaxSize()) {
         item(key = "collection-header") {
-            Column(
+            if (desktop) {
+                DesktopMediaHeader(
+                    collection.title,
+                    "${collection.kind} · ${tracks.size} ${if (tracks.size == 1) "song" else "songs"}",
+                    cover = { CollectionArtwork(collection, it) },
+                    actions = {
+                        Button(onClick = { onPlay(tracks, 0) }, enabled = tracks.isNotEmpty()) {
+                            Icon(Icons.Default.PlayArrow, null)
+                            Text("Play")
+                        }
+                        IconButton(onClick = { onPlay(tracks.shuffled(), 0) }, enabled = tracks.isNotEmpty()) {
+                            Icon(Icons.Default.Shuffle, "Shuffle playlist")
+                        }
+                        DownloadCollectionButton(tracks) { onPlay(tracks, 0) }
+                        onOptions?.let { showOptions ->
+                            IconButton(onClick = showOptions) { Icon(Icons.Default.MoreVert, "Playlist options") }
+                        }
+                    },
+                )
+            } else Column(
                 Modifier.fillMaxWidth().background(
                     Brush.verticalGradient(listOf(GroovioColors.SurfaceHigh, GroovioColors.Background))
                 )
@@ -173,6 +194,33 @@ private fun CollectionArtwork(collection: RecentCollection, modifier: Modifier) 
                 contentDescription = null, tint = GroovioColors.Accent,
                 modifier = Modifier.size(88.dp),
             )
+        }
+    }
+}
+
+/** A fixed-size cover leaves the title, actions and first tracks visible on a wide window. */
+@Composable
+internal fun DesktopMediaHeader(
+    title: String,
+    subtitle: String,
+    cover: @Composable (Modifier) -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().background(
+            Brush.verticalGradient(listOf(GroovioColors.SurfaceHigh, GroovioColors.Background))
+        ).padding(20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        cover(Modifier.size(132.dp).clip(RoundedCornerShape(8.dp)))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = GroovioColors.TextMuted, fontSize = 14.sp,
+                modifier = Modifier.padding(top = 5.dp))
+            Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp), content = actions)
         }
     }
 }

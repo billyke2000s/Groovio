@@ -105,7 +105,10 @@ kotlin {
     sourceSets.main {
         kotlin.srcDir(staged)
         kotlin.exclude("androidx/media3/session/**","androidx/activity/ComponentActivity.kt","android/appwidget/**","android/widget/RemoteViews.kt")
-        if (backendVerification) kotlin.exclude("com/groovio/windowsfull/NativeEntry.kt")
+        if (backendVerification) kotlin.exclude(
+            "com/groovio/windowsfull/NativeEntry.kt",
+            "com/groovio/windowsfull/WindowsWorkspace.kt",
+        )
     }
 }
 configurations.configureEach { exclude(group="org.jetbrains.kotlinx",module="kotlinx-coroutines-android") }

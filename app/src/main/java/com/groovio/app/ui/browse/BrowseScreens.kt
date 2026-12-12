@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,8 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,6 +61,9 @@ import com.groovio.app.online.OnlineTrack
 import com.groovio.app.playback.PlaybackText
 import com.groovio.app.ui.motion.groovioClickable
 import com.groovio.app.ui.motion.groovioCombinedClickable
+import com.groovio.app.ui.LocalDesktopWorkspace
+import com.groovio.app.ui.desktopShelfColumns
+import com.groovio.app.ui.mediaShelf
 import com.groovio.app.ui.theme.GroovioColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -115,7 +117,7 @@ fun ArtistScreen(
     val load = rememberLoad(name, retry) { youtube.artist(name) }
 
     Column(Modifier.fillMaxSize()) {
-        if (load !is Load.Ready) BackBar(onBack)
+        if (load !is Load.Ready && LocalDesktopWorkspace.current == null) BackBar(onBack)
         when (load) {
             Load.Loading -> Centered { CircularProgressIndicator(color = GroovioColors.Accent) }
             is Load.Failed -> Centered {
@@ -137,8 +139,25 @@ private fun ArtistContent(
     onMore: (TrackEntity) -> Unit,
     onBack: () -> Unit,
 ) {
+    val desktop = LocalDesktopWorkspace.current != null
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val columns = if (desktop) desktopShelfColumns(maxWidth) else 0
     LazyColumn(Modifier.fillMaxSize()) {
         item {
+            if (desktop) {
+                DesktopMediaHeader(
+                    page.name,
+                    page.subscribers?.let { "${compactCount(it)} subscribers" } ?: "Artist",
+                    cover = { modifier -> GroovioArtwork(page.imageUrl, null,
+                        modifier.background(GroovioColors.ArtworkFallback), ContentScale.Crop) },
+                    actions = {
+                        if (page.songs.isNotEmpty()) Button(onClick = { onPlay(page.songs, 0) }) {
+                            Icon(Icons.Default.PlayArrow, null)
+                            Text("Play")
+                        }
+                    },
+                )
+            } else {
             // Spotify-style header: big artist photo fading into the page, name on top.
             Box(Modifier.fillMaxWidth().height(if (page.imageUrl != null) 300.dp else 120.dp)) {
                 if (page.imageUrl != null) {
@@ -169,6 +188,7 @@ private fun ArtistContent(
                 )
                 if (page.songs.isNotEmpty()) PlayButton { onPlay(page.songs, 0) }
             }
+            }
         }
         if (page.songs.isEmpty() && page.albums.isEmpty()) {
             item { Text("Nothing found for this artist.", color = GroovioColors.TextMuted, modifier = Modifier.padding(20.dp)) }
@@ -181,15 +201,11 @@ private fun ArtistContent(
         }
         if (page.albums.isNotEmpty()) {
             item { SectionTitle("Albums") }
-            item {
-                LazyRow(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(page.albums, key = { it.url }) { a -> AlbumCard(a) { onOpenAlbum(a) } }
-                }
+            mediaShelf("artist-albums", page.albums, columns, { it.url }) { album ->
+                AlbumCard(album, fillCell = desktop) { onOpenAlbum(album) }
             }
         }
+    }
     }
 }
 
@@ -208,9 +224,34 @@ fun AlbumScreen(
     var retry by remember { mutableIntStateOf(0) }
     val load = rememberLoad(album.url, retry) { youtube.albumTracks(album) }
 
+    val desktop = LocalDesktopWorkspace.current != null
     LazyColumn(Modifier.fillMaxSize()) {
-        item { BackBar(onBack) }
+        if (!desktop) item { BackBar(onBack) }
         item {
+            val albumTracks = (load as? Load.Ready)?.value.orEmpty()
+            if (desktop) {
+                DesktopMediaHeader(
+                    album.title,
+                    listOfNotNull(album.artist, album.kind).joinToString(" · "),
+                    cover = { modifier -> GroovioArtwork(album.thumbnailUrl, "Album artwork",
+                        modifier.background(GroovioColors.ArtworkFallback), ContentScale.Crop) },
+                    actions = {
+                        Button(onClick = { onPlay(albumTracks, 0) }, enabled = albumTracks.isNotEmpty()) {
+                            Icon(Icons.Default.PlayArrow, null)
+                            Text("Play")
+                        }
+                        IconButton(onClick = { onShuffle(albumTracks) }, enabled = albumTracks.isNotEmpty()) {
+                            Icon(Icons.Default.Shuffle, "Shuffle album")
+                        }
+                        com.groovio.app.ui.library.DownloadCollectionButton(albumTracks.map(TrackMapping::fromOnline)) { onPlay(albumTracks, 0) }
+                    },
+                )
+                album.artist?.let { artist ->
+                    androidx.compose.material3.TextButton(onClick = { onOpenArtist(artist) }, modifier = Modifier.padding(start = 18.dp)) {
+                        Text("Open artist")
+                    }
+                }
+            } else {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 GroovioArtwork(
                     model = album.thumbnailUrl,
@@ -238,9 +279,9 @@ fun AlbumScreen(
                 }
                 if (tracks.isNotEmpty()) PlayButton { onPlay(tracks, 0) }
             }
-            val albumTracks = (load as? Load.Ready)?.value.orEmpty()
             com.groovio.app.ui.library.DownloadCollectionButton(albumTracks.map(TrackMapping::fromOnline)) { onPlay(albumTracks, 0) }
             Spacer(Modifier.height(8.dp))
+            }
         }
         when (load) {
             Load.Loading -> item { Centered { CircularProgressIndicator(color = GroovioColors.Accent) } }

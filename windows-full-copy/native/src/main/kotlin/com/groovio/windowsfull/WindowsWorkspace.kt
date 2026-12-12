@@ -68,6 +68,9 @@ internal class WindowsWorkspace(
             Key.One -> nav.open(WorkspacePage.HOME)
             Key.Two -> nav.open(WorkspacePage.LIBRARY)
             Key.Comma -> nav.open(WorkspacePage.SETTINGS)
+            Key.O -> nav.open(WorkspacePage.FILES)
+            Key.P -> if (event.isShiftPressed) nav.open(WorkspacePage.PLAYER) else return false
+            Key.Q -> if (event.isShiftPressed) nav.open(WorkspacePage.QUEUE) else return false
             Key.Spacebar -> {
                 val transport = keyboardTransport ?: return false
                 if (!transport.state.hasItem) return false
@@ -210,7 +213,7 @@ private fun TransportBar(
     Column(Modifier.fillMaxWidth().background(Colors.Surface).padding(horizontal = 12.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).pointerHoverIcon(PointerIcon.Hand)
-                .clickable(enabled = state.hasItem, onClickLabel = "Open now playing") { nav.open(WorkspacePage.PLAYER) },
+                .clickable(enabled = state.hasItem, onClickLabel = "Open now playing (Ctrl+Shift+P)") { nav.open(WorkspacePage.PLAYER) },
                 verticalAlignment = Alignment.CenterVertically) {
                 if (state.hasItem) {
                     GroovioArtwork(model = state.artworkUri, contentDescription = null, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(5.dp)),
@@ -236,10 +239,10 @@ private fun TransportBar(
                 when (state.repeatMode) {
                     RepeatMode.ONE -> "Repeat one"
                     RepeatMode.ALL -> "Repeat all"
-                    RepeatMode.OFF -> "Repeat off"
+                    else -> "Repeat off"
                 }, transport.repeat, state.hasItem, state.repeatMode != RepeatMode.OFF)
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                WorkspaceIcon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", { nav.open(WorkspacePage.QUEUE) },
+                WorkspaceIcon(Icons.AutoMirrored.Filled.QueueMusic, "Queue (Ctrl+Shift+Q)", { nav.open(WorkspacePage.QUEUE) },
                     state.hasItem, nav.page == WorkspacePage.QUEUE)
                 WorkspaceIcon(if (volume > 0f) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
                     if (volume > 0f) "Mute" else "Unmute", {

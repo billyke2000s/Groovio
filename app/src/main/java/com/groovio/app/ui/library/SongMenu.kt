@@ -1,6 +1,12 @@
 package com.groovio.app.ui.library
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.window.Dialog
+import com.groovio.app.ui.LocalDesktopWorkspace
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +32,9 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -62,6 +71,7 @@ fun SongMenu(
     onOpenDownloads: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val desktop = LocalDesktopWorkspace.current != null
     val context = androidx.compose.ui.platform.LocalContext.current
     val app = context.applicationContext as com.groovio.app.GroovioApplication
     val downloadsEnabled by app.settings.downloadsEnabled.collectAsStateWithLifecycle()
@@ -87,11 +97,7 @@ fun SongMenu(
         return
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = GroovioColors.Surface,
-    ) {
+    MusicOptions(onDismiss) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
             Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(52.dp).clip(RoundedCornerShape(4.dp)).background(GroovioColors.ArtworkFallback),
@@ -134,7 +140,9 @@ fun SongMenu(
             MenuItem(Icons.AutoMirrored.Filled.PlaylistPlay, "Play next") { vm.playNext(track); onDismiss() }
             MenuItem(Icons.AutoMirrored.Filled.QueueMusic, "Add to queue") { vm.addToQueue(track); onDismiss() }
             SongShare.intent(track)?.let { share ->
-                MenuItem(Icons.Default.Share, "Share") {
+                val shareLabel = if (!desktop) "Share"
+                    else if (SongShare.text(track) != null) "Copy song link" else "Show file in Explorer"
+                MenuItem(Icons.Default.Share, shareLabel) {
                     onDismiss()
                     runCatching { context.startActivity(android.content.Intent.createChooser(share, "Share song")
                         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -149,13 +157,42 @@ fun SongMenu(
 
 @Composable
 internal fun MenuItem(icon: ImageVector, label: String, tint: androidx.compose.ui.graphics.Color = GroovioColors.Text, onClick: () -> Unit) {
+    val workspace = LocalDesktopWorkspace.current
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().then(workspace?.pointerActions(null) ?: Modifier)
+            .clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = if (workspace != null) 9.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Icon(icon, contentDescription = null, tint = tint)
         Text(label, fontSize = 16.sp)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MusicOptions(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    if (LocalDesktopWorkspace.current == null) {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = GroovioColors.Surface,
+        ) { content() }
+    } else {
+        Dialog(onDismissRequest = onDismiss) {
+            Surface(
+                modifier = Modifier.widthIn(min = 340.dp, max = 460.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = GroovioColors.Surface,
+            ) {
+                Column {
+                    IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
+                        Icon(Icons.Default.Close, "Close options")
+                    }
+                    Column(Modifier.heightIn(max = 500.dp).verticalScroll(rememberScrollState())) { content() }
+                }
+            }
+        }
     }
 }
 

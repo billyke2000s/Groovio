@@ -20,9 +20,7 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,7 +44,7 @@ import com.groovio.app.data.TrackEntity
 import com.groovio.app.ui.theme.GroovioColors
 
 /**
- * Reuses the existing SongMenu's modal bottom sheet and MenuItem row design,
+ * Reuses SongMenu's platform presentation and menu rows,
  * but actions apply to the whole collection. Downloading does not start playback.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -89,11 +87,7 @@ fun CollectionMenu(
         return
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = GroovioColors.Surface,
-    ) {
+    MusicOptions(onDismiss) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
             Row(
                 Modifier.padding(horizontal = 20.dp, vertical = 8.dp),

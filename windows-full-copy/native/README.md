@@ -7,7 +7,8 @@ show vertically scrolling card grids, settings keep a readable measure, and the
 wide player places artwork beside the controls.
 
 Use Ctrl+K for Search, Ctrl+1 for Home, Ctrl+2 for Library, Ctrl+, for Settings,
-Ctrl+Space to play or pause, and Alt+Left to go back. Right-click music and
+Ctrl+O for local music, Ctrl+Shift+P for the player, and Ctrl+Shift+Q for
+the queue. Use Ctrl+Space to play or pause and Alt+Left to go back. Right-click music and
 collections for their options. Queue entries can be reordered with the arrow
 buttons or with the drag handle. The Windows volume is remembered.
 

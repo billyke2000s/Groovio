@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -211,6 +212,9 @@ fun SharedSearchScreen(
                             else onPlay(state.results, index)
                         },
                         onMore = { onMore(onlineTrackEntity(track)) },
+                        downloadAndPlay = if (desktop && downloadsEnabled && onDownload != null) {
+                            { onDownload.invoke(listOf(track), 0) }
+                        } else null,
                     )
                 }
             }
@@ -242,7 +246,13 @@ private fun Centered(content: @Composable () -> Unit) {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun TrackRow(track: OnlineTrack, playing: Boolean, onClick: () -> Unit, onMore: () -> Unit) {
+private fun TrackRow(
+    track: OnlineTrack,
+    playing: Boolean,
+    onClick: () -> Unit,
+    onMore: () -> Unit,
+    downloadAndPlay: (() -> Unit)? = null,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -279,6 +289,9 @@ private fun TrackRow(track: OnlineTrack, playing: Boolean, onClick: () -> Unit, 
                 Text(sub, color = GroovioColors.TextMuted, fontSize = 13.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+        }
+        downloadAndPlay?.let { download ->
+            IconButton(onClick = download) { Icon(Icons.Default.Download, "Download and play ${track.title}") }
         }
         IconButton(onClick = onMore) { Icon(Icons.Default.MoreVert, "More options for ${track.title}") }
     }

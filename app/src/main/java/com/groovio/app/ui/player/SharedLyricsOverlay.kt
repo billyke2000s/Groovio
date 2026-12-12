@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -47,6 +48,7 @@ import com.groovio.app.lyrics.LyricsLookup
 import com.groovio.app.lyrics.LyricsTrack
 import com.groovio.app.playback.PlaybackText
 import com.groovio.app.playback.PlayerUiState
+import com.groovio.app.ui.LocalDesktopWorkspace
 import com.groovio.app.ui.theme.GroovioColors
 
 /** Full-player companion: timed lines when available, otherwise readable plain lyrics. */
@@ -79,6 +81,7 @@ fun SharedLyricsOverlay(
         }
     }
 
+    val desktop = LocalDesktopWorkspace.current != null
     PlatformLyricsDialog(onDismiss) {
         Column(
             Modifier.fillMaxSize()
@@ -102,6 +105,10 @@ fun SharedLyricsOverlay(
             }
             Spacer(Modifier.height(16.dp))
             Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(
+                    (if (desktop) Modifier.widthIn(max = 850.dp) else Modifier)
+                        .fillMaxSize().align(Alignment.TopCenter)
+                ) {
                 when (val status = result) {
                     null -> CircularProgressIndicator(
                         modifier = Modifier.align(Alignment.Center),
@@ -162,9 +169,12 @@ fun SharedLyricsOverlay(
                     }
                 }
             }
+            }
             Spacer(Modifier.height(8.dp))
             Text(
-                if (lines.isNotEmpty()) "Tap a line to jump to that moment" else "Lyrics may not be available for every track",
+                if (lines.isNotEmpty()) {
+                    if (desktop) "Click a line to seek" else "Tap a line to jump to that moment"
+                } else "Lyrics may not be available for every track",
                 color = GroovioColors.TextMuted, fontSize = 12.sp,
             )
             Text("Lyrics provided by LRCLIB · Cached privately after loading",
