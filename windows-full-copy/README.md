@@ -1,7 +1,21 @@
-# Full original application copy — unadapted Windows experiment
+# Windows native adaptation of the original Android source
 
-This build takes the original Android project's complete compiled application code (all Kotlin and Java classes, generated code, generated resource classes), original runtime dependency artifacts, resources, assets, manifests and native libraries. It does not use the desktop rewrite or an Android emulator, and does not edit the APK project's source. It is not a source archive or an APK embedded in an EXE.
+This folder holds one target: [`native/`](native/README.md). It compiles the original Android Kotlin source on the JVM with Compose Desktop, Room's desktop SQLite driver and VLC, using small Windows stand-ins for the Android APIs it needs. It is built by `.github/workflows/windows-native-adaptation.yml` and is published only on an explicit manual workflow dispatch, under `windows-native-*` release tags.
 
-The Windows JVM entry point attempts to load the original application and activity classes. Android framework services and lifecycle are not implemented on Windows, so this initial unadapted executable is expected to fail at startup. Its first failure is recorded in full-copy-startup.log. The workflow allows the unadapted installer artifact to be produced even when launch fails, as explicitly requested; it never calls this a successful native port. The installer is per-user and does not use MSI. This experimental target is not published through the existing updater or Android release channels. The established Windows build remains available separately.
+The earlier "unadapted full copy" experiment (an installer that was expected to fail at startup) has been removed. It was never published, and running it on every push to `main` only spent CI time.
 
-Only application runtime files and resolved runtime dependencies are included. Repository credentials, signing keys, build caches, and development-only test sources are not application runtime inputs.
+## Ported Windows copies
+
+Most original source files are compiled unchanged; the build checks them byte for byte against `app/src`. A few Android-only files are replaced by full Windows copies in `native/platform-replacements/`:
+
+- `playback/GroovioPlaybackService.kt`, `playback/PlayerViewModel.kt`
+- `ui/GroovioApp.kt`, `ui/home/HomeScreen.kt`, `ui/browse/AlbumCard.kt`, `ui/search/SharedSearchScreen.kt`
+- `ui/WindowsChrome.kt` (Windows only, no Android original)
+
+Because these are copies, an Android fix to one of the originals does not reach Windows on its own. `native/platform-replacements/ORIGINALS.sha256` records the Android version each copy was last synced with, and the build fails if an original has changed since. When that happens:
+
+1. Look at what changed in the Android file (for example `git log -p -- app/src/main/java/<path>`).
+2. Apply the same change to the Windows copy where it applies.
+3. Update the hash: from `app/src/main/java`, run `sha256sum <path>` and replace that line in `ORIGINALS.sha256`.
+
+The other Windows build, `desktop/` (the "Windows desktop preview", `windows-preview-*` releases), is separate and has its own updater channel. The native target also reuses `desktop/windows-installer/` and `desktop/THIRD_PARTY.md`, so `desktop/` must not be removed without moving those files.
