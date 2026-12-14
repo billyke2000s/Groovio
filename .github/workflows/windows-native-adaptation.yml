@@ -237,7 +237,7 @@ jobs:
           name: full-native-compiler-diagnostics
           path: full-native-compiler.log
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/windows-desktop-ui')
     needs: [backend, full-native]
     runs-on: ubuntu-latest
     permissions:
