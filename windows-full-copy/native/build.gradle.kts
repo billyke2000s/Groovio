@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
@@ -30,6 +31,26 @@ val prepareOriginal by tasks.registering(Sync::class) {
         )
     }
     into(staged)
+    doFirst {
+        // Each file in platform-replacements is a full Windows copy of an Android source file.
+        // ORIGINALS.sha256 records the Android version each copy was last synced with. If the
+        // Android file changes, port the change into the Windows copy, then update its hash.
+        val baselines = file("platform-replacements/ORIGINALS.sha256").readLines()
+            .filter { it.isNotBlank() && !it.startsWith("#") }
+            .map { line -> line.trim().split(Regex("\\s+"), limit = 2).let { it[1] to it[0] } }
+        check(baselines.isNotEmpty()) { "platform-replacements/ORIGINALS.sha256 is empty" }
+        val stale = baselines.mapNotNull { (relative, expected) ->
+            val source = originalApp.resolve("java/$relative")
+            check(source.isFile) { "Android file for a Windows copy no longer exists: $relative" }
+            val actual = MessageDigest.getInstance("SHA-256").digest(source.readBytes())
+                .joinToString("") { "%02x".format(it) }
+            relative.takeIf { actual != expected }
+        }
+        check(stale.isEmpty()) {
+            "Android source changed since its Windows copy was last synced: " + stale.joinToString() +
+                ". Port the change into windows-full-copy/native/platform-replacements, then update ORIGINALS.sha256."
+        }
+    }
     doLast {
         // A single platform-specific database factory substitution in the generated copy.
         // Never edit app/src. All entities, SQL, transactions and repository code are original.
@@ -41,7 +62,12 @@ val prepareOriginal by tasks.registering(Sync::class) {
             "Room.databaseBuilder<LibraryDatabase>(name = context.getDatabasePath(\"groovio.db\").absolutePath)\n" +
             "                .setDriver(androidx.sqlite.driver.bundled.BundledSQLiteDriver())\n" +
             "                .setQueryCoroutineContext(kotlinx.coroutines.Dispatchers.IO).build()")
-            .replace("AS last", "AS last_played").replace("h.last", "h.last_played"))
+            .replace(Regex("\\bAS last\\b"), "AS last_played").replace(Regex("\\bh\\.last\\b"), "h.last_played"))
+        // The Room KMP parser reserves the alias `last`. Fail loudly if a new query reintroduces it
+        // in a form the rename above does not cover, instead of failing later at runtime.
+        check(!Regex("\\blast\\b(?!_)").containsMatchIn(db.readText().substringAfter("@Query", ""))) {
+            "LibraryDatabase.kt uses the reserved SQL alias 'last' in a form the Windows rename does not handle"
+        }
         if(!backendVerification) {
             // Change only the platform entry points in the generated copy.
             // The original Android updater implementation is retained in the APK project.

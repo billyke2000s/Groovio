@@ -1,0 +1,8 @@
+# SHA-256 of the Android source each Windows copy in this folder was last synced with.
+# Paths are relative to app/src/main/java. See windows-full-copy/README.md.
+67a925c09c37dc619fe52e906f424c88a053298ddacbcf80d19eb1171338b8e6  com/groovio/app/playback/GroovioPlaybackService.kt
+04fb17b0bbe18c191a8308c2931162a5c4bcf914c8aa22e23d9e6dbe1cef17a0  com/groovio/app/playback/PlayerViewModel.kt
+38ea779d49a254a9e457e644483a26894bc57ed669cf60daf92515e604a91c1b  com/groovio/app/ui/GroovioApp.kt
+52d506e35f208c224292ae7243c067ff709b170ae808c7a52ea4bcc9913f333d  com/groovio/app/ui/home/HomeScreen.kt
+1cea2f737496d84f3719718a72d020a70f9b6bc8390b7f2fe23653b1837abcf0  com/groovio/app/ui/browse/AlbumCard.kt
+f67d17fd8f18136bbfa41780ba4de59544f0824bd8a913da0ebf97a52c75fbba  com/groovio/app/ui/search/SharedSearchScreen.kt
