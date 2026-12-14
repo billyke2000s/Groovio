@@ -6,7 +6,7 @@
 
 A free, open-source Android music player with a dark interface, coral accents and a library that's yours.
 
-**Release clarity:** the latest stable release is the owner-tested experimental v0.1.259 build (confirmed on a phone on 6 December 2026). Experimental builds may be ahead of it. See the [current source and verification index](docs/CURRENT_STATE.md).
+**Release clarity:** the latest stable release is v0.1.271 (6 December 2026). It is built on the phone-tested experimental v0.1.259 source (owner-confirmed on 6 December 2026) plus reviewed landscape-player fixes. Experimental builds may be ahead of it. See the [current source and verification index](docs/CURRENT_STATE.md).
 
 [**Download APK**](https://github.com/billyke2000s/Groovio/releases) · [**Latest stable**](https://github.com/billyke2000s/Groovio/releases/latest) · [**Source code**](https://github.com/billyke2000s/Groovio)
 

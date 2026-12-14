@@ -1,19 +1,21 @@
 # Groovio current state — 19 November 2026
 
+_The release evidence table was updated on 14 December 2026. Other sections still describe the 19 November inspection._
+
 This page covers source inspected on **experimental**. **Implemented code is not the same as a stable release or phone-tested playback.** Keep dated historical progress in [EXPERIMENTAL_STATUS](EXPERIMENTAL_STATUS.md).
 
 ## Release evidence
 
 | Channel | What has actually been established |
 | --- | --- |
-| Stable recovery | Owner confirmed **v0.1.71** plays songs on their phone on 18 November 2026, source `6d2c55a372b2f7d6598032c78e3dee574b5e2085`. This is not all-feature certification. |
-| Latest stable APK at inspection | **v0.1.71**. The stable publish action checks audio-related diffs against `PHONE_PLAYBACK_APPROVAL.json`. |
+| Owner-confirmed playback | Owner confirmed experimental **v0.1.259** works on their phone on 6 December 2026, source `76651dc672b096d7185e5a340064aaf36d6ae9ce`, and approved it for stable (see `PHONE_PLAYBACK_APPROVAL.json`). Previously **v0.1.71** (18 November, `6d2c55a`). This is not all-feature certification. |
+| Latest stable APK (checked 14 December 2026) | **v0.1.271**, published 6 December 2026 from `41c40bc`: the approved v0.1.259 source plus landscape-player and update-checker changes. The stable publish action checks audio-related diffs against `PHONE_PLAYBACK_APPROVAL.json`. |
 | Experimental source | Newer player, offline, library, spoken, update and interface features. The combined source has not received an equivalent new owner playback approval. |
 | Branches | Before this docs-only commit, `main` and `experimental` were separate commits pointing to **identical Git trees**. Main-branch presence does not imply phone-tested stable release. |
 | Automated testing | [18 November Android CI](https://github.com/billyke2000s/Groovio/actions/runs/44422540191) passed. It cannot verify physical output. |
 | Automatic extractor update | [19 November run](https://github.com/billyke2000s/Groovio/actions/runs/44544010480) attempted NewPipe v0.27.1; compilation failed due to removed Android/iOS streaming URL and user-agent helpers. No push or release resulted. |
 
-[Stable recovery release](https://github.com/billyke2000s/Groovio/releases/tag/v0.1.71) · [All releases](https://github.com/billyke2000s/Groovio/releases) · [Baseline](EXPERIMENTAL_BASELINE.md)
+[Latest stable release](https://github.com/billyke2000s/Groovio/releases/latest) · [Previous recovery release v0.1.71](https://github.com/billyke2000s/Groovio/releases/tag/v0.1.71) · [All releases](https://github.com/billyke2000s/Groovio/releases) · [Baseline](EXPERIMENTAL_BASELINE.md)
 
 ## Newer experimental implementation
 
