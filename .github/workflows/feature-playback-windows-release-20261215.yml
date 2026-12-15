@@ -32,6 +32,7 @@ jobs:
           if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49546823481" --jq '.conclusion' | grep -qx success &&
              gh release view "$native_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq Groovio-Native-Windows-x64-Setup.exe; then
             gh release edit "$native_tag" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest --title "Groovio Windows (native) — 15 December 2026"
+            gh release edit "$desktop_tag" --repo "$GITHUB_REPOSITORY" --prerelease=true --latest=false --title "Groovio Windows (legacy desktop preview) — 15 December 2026"
           else
             test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/49546253076" --jq '.conclusion')" = success
             gh release view "$desktop_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq Groovio-Windows-x64-Setup.exe
