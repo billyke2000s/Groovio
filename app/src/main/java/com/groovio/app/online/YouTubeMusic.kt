@@ -71,6 +71,8 @@ class YouTubeMusic(
     // This is used only by the spoken-content fallback; music is untouched.
     private val rejectedSpokenUrls = ConcurrentHashMap<String, MutableSet<String>>()
     private val spokenProbe = StreamProbe()
+    // Only local codec/decoder failures affect this preference, never an access denial.
+    private val failedCodecs = ConcurrentHashMap<String, MutableSet<StreamSelector.Family>>()
 
 
     /** Songs only (YouTube Music "songs" filter), so videos, covers and uploads rank lower. */
@@ -216,11 +218,11 @@ class YouTubeMusic(
         val key = if (spoken) "$videoId|spoken|$saver" else if (saver) "$videoId|saver" else videoId
         cache[key]?.let { if (clock() - it.resolvedAtMs < URL_TTL_MS) return it }
         if (spoken) return resolveSpoken(videoId, saver, key)
-        // Ordinary music retains its existing source selection and request count.
-        val first = runCatching { innertube.resolve(videoId, saver) }
+        val excluded = failedCodecs[videoId]?.toSet().orEmpty()
+        val first = runCatching { innertube.resolve(videoId, saver, excluded) }
         first.getOrNull()?.let { cache[key] = it; return it }
         return try {
-            resolveWithNewPipe(videoId, saver).also { cache[key] = it }
+            resolveWithNewPipe(videoId, saver, excluded).also { cache[key] = it }
         } catch (e: Exception) {
             first.exceptionOrNull()?.let { e.addSuppressed(it) }
             throw e
@@ -304,7 +306,8 @@ class YouTubeMusic(
         return ResolvedAudio(url, codec, bitrate, mapOf("User-Agent" to userAgent), clock())
     }
 
-    private fun resolveWithNewPipe(videoId: String, saver: Boolean): ResolvedAudio {
+    private fun resolveWithNewPipe(videoId: String, saver: Boolean,
+                                   excluded: Set<StreamSelector.Family> = emptySet()): ResolvedAudio {
         val url = service.streamLHFactory.fromId(videoId).url
         val info = StreamInfo.getInfo(service, url)
         val chosen = StreamSelector.choose(
@@ -317,7 +320,7 @@ class YouTubeMusic(
                     originalTrack = it.audioTrackType == null ||
                         it.audioTrackType == AudioTrackType.ORIGINAL,
                 )
-            }, saver,
+            }, saver, excluded,
         )
         // Some long recordings have no separate audio representation at all.
         // NewPipe lists progressive video+audio files in videoStreams. Only use
@@ -340,7 +343,19 @@ class YouTubeMusic(
 
     /** Forget a cached URL, e.g. after the host rejected it as expired. */
     /** Forget all cached stream URLs (e.g. after changing audio quality). */
-    fun clearCache() = cache.clear()
+    fun clearCache() {
+        cache.clear()
+        failedCodecs.clear()
+    }
+
+    /** Prefer another compatible direct-file codec after a local decoder error. */
+    fun avoidFailedCodec(videoId: String) {
+        val source = cache[videoId] ?: cache["$videoId|saver"] ?: return
+        val family = StreamSelector.family(source.codec)
+        if (family == StreamSelector.Family.OTHER) return
+        if (failedCodecs.size > 100) failedCodecs.clear()
+        failedCodecs.getOrPut(videoId) { ConcurrentHashMap.newKeySet<StreamSelector.Family>() }.add(family)
+    }
 
     fun invalidate(videoId: String) {
         cache.remove(videoId)

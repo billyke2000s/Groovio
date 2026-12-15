@@ -60,18 +60,19 @@ class InnertubeAudio(
      * keeps the account's request count, and so its ban risk, as low as possible.
      * On failure, throws the last error with every other client's error suppressed on it.
      */
-    fun resolve(videoId: String, dataSaver: Boolean = false): ResolvedAudio {
+    fun resolve(videoId: String, dataSaver: Boolean = false,
+                excludedFamilies: Set<StreamSelector.Family> = emptySet()): ResolvedAudio {
         val errors = ArrayList<Exception>()
         for (client in CLIENTS) {
             try {
-                return resolveWith(client, videoId, dataSaver)
+                return resolveWith(client, videoId, dataSaver, excludedFamilies = excludedFamilies)
             } catch (e: Exception) {
                 errors += e
             }
         }
         if (canSignIn && errors.any { signInMayHelp(it) }) {
             try {
-                return resolveWith(TV, videoId, dataSaver, signedIn = true)
+                return resolveWith(TV, videoId, dataSaver, signedIn = true, excludedFamilies = excludedFamilies)
             } catch (e: Exception) {
                 errors += e
             }
@@ -87,6 +88,7 @@ class InnertubeAudio(
         dataSaver: Boolean = false,
         muxedOnly: Boolean = false,
         signedIn: Boolean = false,
+        excludedFamilies: Set<StreamSelector.Family> = emptySet(),
     ): ResolvedAudio {
         val authHeaders = if (signedIn) {
             require(client.supportsCookies) { "${client.name} does not accept account cookies" }
@@ -173,7 +175,7 @@ class InnertubeAudio(
             }
         // In a rare muxed-only fallback, choose the smallest file: video is not decoded.
         val chosen = (if (muxedOnly) candidates.filter { it.url.isNotBlank() }.minByOrNull { it.bitrate }
-            else StreamSelector.choose(candidates, dataSaver))
+            else StreamSelector.choose(candidates, dataSaver, excludedFamilies))
             ?: throw IOException("${client.name}: no ${if (muxedOnly) "muxed" else "audio"} formats")
         return ResolvedAudio(chosen.url, chosen.codec, chosen.bitrate, mapOf("User-Agent" to client.userAgent), clock())
     }

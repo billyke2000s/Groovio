@@ -98,6 +98,12 @@ object YouTubeErrors {
         else -> null
     }
 
+    /** Unknown I/O, CDN and decoder failures never establish track unavailability. */
+    fun unavailableForPlayback(diagnosis: YouTubeDiagnosis?): Boolean =
+        diagnosis?.problem in setOf(YouTubeProblem.PRIVATE, YouTubeProblem.UNAVAILABLE,
+            YouTubeProblem.MEMBERS_ONLY, YouTubeProblem.REGION_BLOCKED,
+            YouTubeProblem.AGE_RESTRICTED, YouTubeProblem.SIGN_IN_REQUIRED)
+
     /** A short message for the listener, with YouTube's own reason appended when known. */
     fun message(d: YouTubeDiagnosis, signedIn: Boolean): String {
         val summary = when (d.problem) {
