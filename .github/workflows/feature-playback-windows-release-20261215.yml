@@ -1,0 +1,40 @@
+name: Feature owner-approved Windows playback release
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/feature-playback-windows-release-20261215.yml'
+  workflow_run:
+    workflows: ["Windows original-source native adaptation"]
+    types: [completed]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: feature-playback-windows-release-20261215
+  cancel-in-progress: false
+jobs:
+  feature:
+    if: >-
+      (github.event_name == 'push' && github.event.head_commit.message == 'Feature owner-approved Windows playback release 2026-12-15') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.id == 49546823481 && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == 'd914c6e27c850514161f5144f47ab60072fd634d')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Feature the tested Windows installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          native_tag=windows-native-49546823481-1
+          desktop_tag=windows-preview-49546253076-1
+          # Prefer the newer native UI only after its release workflow succeeds.
+          if gh api "repos/$GITHUB_REPOSITORY/actions/runs/49546823481" --jq '.conclusion' | grep -qx success &&
+             gh release view "$native_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq Groovio-Native-Windows-x64-Setup.exe; then
+            gh release edit "$native_tag" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest --title "Groovio Windows (native) — 15 December 2026"
+          else
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/49546253076" --jq '.conclusion')" = success
+            gh release view "$desktop_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq Groovio-Windows-x64-Setup.exe
+            gh release edit "$desktop_tag" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest --title "Groovio Windows — 15 December 2026"
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name'
