@@ -52,7 +52,7 @@ class GroovioPlaybackService : MediaLibraryService() {
     private lateinit var app: GroovioApplication
     private val library: LibraryRepository get() = app.library
 
-    /** Videos already retried once after an HTTP error, to avoid retry loops. */
+    /** Bounded recovery for playback failures. */
     private val recovery = RecoveryPolicy()
 
     /** The item whose play has been recorded in history, reset on every transition. */
@@ -200,7 +200,7 @@ class GroovioPlaybackService : MediaLibraryService() {
                 }
             }
 
-            // An expired or rejected stream URL: resolve it again once and resume.
+            // Recover transient failures without assuming the track is unavailable.
             override fun onPlayerError(error: PlaybackException) {
                 val uri = player.currentMediaItem?.localConfiguration?.uri?.toString()
                 val id = OnlineMedia.youtubeId(uri)
@@ -209,6 +209,9 @@ class GroovioPlaybackService : MediaLibraryService() {
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
                 )
                 val wantsPlay = player.playWhenReady
+                val diagnosis = com.groovio.app.online.YouTubeErrors.diagnose(error)
+                val unavailable = com.groovio.app.online.YouTubeErrors.unavailableForPlayback(diagnosis)
+                val decoderFailure = error.errorCode in 4001..4005
                 // The direct CDN URL (not the original YouTube ID) may be 403/404.
                 // On retry, do not hand the same rejected signed URL back to Media3.
                 if (id != null && app.spoken.contains("yt:$id")) {
@@ -217,22 +220,16 @@ class GroovioPlaybackService : MediaLibraryService() {
                         .firstOrNull()?.responseCode
                     if (httpStatus in setOf(403, 404, 410, 416)) youtube.rejectSpokenSource(id)
                 }
-                if (id != null && !app.settings.offlineOnly.value && recovery.retry(id, transient, wantsPlay)) {
+                if (id != null && !app.settings.offlineOnly.value && app.connectivity.online.value &&
+                    diagnosis == null && recovery.retry(id, transient || decoderFailure, wantsPlay)) {
+                    if (decoderFailure && !app.spoken.contains("yt:$id")) youtube.avoidFailedCodec(id)
                     youtube.invalidate(id)
+                    app.playbackNotice.value = "Retrying: ${player.mediaMetadata.title}"
                     player.prepare()
                     player.playWhenReady = wantsPlay
                 } else {
-                    // Only a network-wide refusal (bot check, rate limit) stops skipping;
-                    // a private, removed or age-restricted song is an individual failure.
-                    val blocked = com.groovio.app.online.YouTubeErrors.diagnose(error)?.problem?.networkWide == true
-                    val disconnected = !app.connectivity.online.value && error.errorCode in setOf(
-                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-                    )
-                    // Media3 often wraps an unavailable YouTube source as a generic IOException.
-                    // After one permitted retry, skip individual playback failures, not a
-                    // network-wide block/disconnection. Cap consecutive skips to queue size.
-                    if (recovery.skip(!blocked && !disconnected, app.settings.skipFailed.value, wantsPlay,
+                    // Only a diagnosed individual restriction/unavailability may advance the queue.
+                    if (recovery.skip(unavailable, app.settings.skipFailed.value, wantsPlay,
                             player.hasNextMediaItem(), player.mediaItemCount)) {
                         app.playbackNotice.value = "Skipped failed track: ${player.mediaMetadata.title}"
                         player.seekToNextMediaItem()

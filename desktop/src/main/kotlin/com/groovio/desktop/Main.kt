@@ -225,6 +225,8 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
     private var visualRequest = 0
     private var visualSong: String? = null
     private var consecutiveFailures = 0
+    private var playbackRetries = 0
+    private var acceptPlaybackErrors = false
     private var prefetchId: String? = null
     private var fadeIn = false
     private var playbackStarted = false
@@ -499,7 +501,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                 }
             } }
             override fun error(mediaPlayer: MediaPlayer) { SwingUtilities.invokeLater {
-                if (!closing && !resolving) playbackFailed("Playback failed. Select the song to retry.")
+                if (!closing && !resolving && acceptPlaybackErrors) playbackFailed("Playback failed. Select the song to retry.")
             } }
         })
         addWindowListener(object : WindowAdapter() {
@@ -652,7 +654,7 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
         rebuildShuffle()
         if (index in queue.indices) start(queue[index])
     }
-    private fun stop() { generation++; resolving = false; player.controls().stop(); play.text = "Play" }
+    private fun stop() { generation++; resolving = false; acceptPlaybackErrors = false; player.controls().stop(); play.text = "Play" }
     private fun move(delta: Int, auto: Boolean = false) {
         if (queue.isEmpty()) return
         rebuildShuffle()
@@ -667,7 +669,8 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
         }
         index = next; start(queue[index])
     }
-    private fun start(song: Song, resume: Long = if (song.spoken) preferences.getLong("spoken.${song.id}", 0L) else 0L) {
+    private fun start(song: Song, resume: Long = if (song.spoken) preferences.getLong("spoken.${song.id}", 0L) else 0L, recovering: Boolean = false) {
+        if (!recovering) playbackRetries = 0
         closeVideo(false); closeVisual()
         playbackStarted = false; fadeIn = resume == 0L; prefetchId = null
         persistSpoken()
@@ -700,10 +703,11 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
                         }.plus(if (normalise) listOf(":audio-filter=normvol") else emptyList()).plus(":no-video").toTypedArray()
                         val details = listOfNotNull(source.codec?.uppercase(Locale.ROOT), source.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" })
                         info.text = (listOf(song.artist) + details).filter { it.isNotBlank() }.joinToString(" · ")
+                        acceptPlaybackErrors = true
                         if (player.media().play(source.url, *opts)) {
                             player.audio().setVolume(if (fadeSeconds > 0 && fadeIn) 0 else volume.value); status.text = "Opening: ${song.title}"
                         } else playbackFailed("Could not open audio.")
-                    }.onFailure { playbackFailed("Playback unavailable: " + (it.message ?: it.javaClass.simpleName)) }
+                    }.onFailure { playbackFailed("Playback unavailable: " + (it.message ?: it.javaClass.simpleName), it) }
                 }
             }
         }
@@ -1218,10 +1222,28 @@ private class Desktop(private val factory: MediaPlayerFactory, private val testM
             }
         }
     }
-    private fun playbackFailed(message: String) {
-        current?.takeIf { it.file.isBlank() }?.let { music.invalidate(it.id) }
+    private fun playbackFailed(message: String, cause: Throwable? = null) {
+        acceptPlaybackErrors = false
+        val song = current
+        val diagnosis = cause?.let(YouTubeErrors::diagnose)
+        val unavailable = YouTubeErrors.unavailableForPlayback(diagnosis)
+        val onlineTrack = song != null && song.file.isBlank() && !offline &&
+            downloadLibrary.saved.none { it.id == song.id && File(it.file).isFile }
+        if (onlineTrack && song != null && diagnosis == null && playbackRetries < 2) {
+            playbackRetries++
+            val resume = maxOf(0L, pendingSeek, player.status().time())
+            music.invalidate(song.id)
+            start(song, resume, recovering = true)
+            status.text = "Retrying ($playbackRetries/2): ${song.title}"
+            return
+        }
+        stop()
         status.text = message; play.text = "Play"
-        if (skipFailed && ++consecutiveFailures < 3 && index + 1 in queue.indices) move(1)
+        if (unavailable && skipFailed && ++consecutiveFailures <= queue.size.coerceAtLeast(1)) {
+            rebuildShuffle()
+            val order = if (shuffle.isSelected) shuffleOrder else queue.indices.toList()
+            if (QueueTraversal.next(order, index, 1, repeatMode == 2) != null) move(1)
+        }
     }
     private fun extendQueue(seed: Song) {
         val request = ++generation
