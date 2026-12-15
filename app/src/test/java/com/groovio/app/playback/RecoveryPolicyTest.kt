@@ -9,7 +9,10 @@ class RecoveryPolicyTest {
         assertFalse(policy.retry("a", true, false))
         assertFalse(policy.skip(true, true, false, true, 5))
         assertTrue(policy.retry("a", true, true))
+        assertTrue(policy.retry("a", true, true))
         assertFalse(policy.retry("a", true, true))
+        policy.transition()
+        assertTrue(policy.retry("a", true, true))
     }
     @Test fun `skip traverses five consecutive failures but cannot loop forever`() {
         val policy = RecoveryPolicy()

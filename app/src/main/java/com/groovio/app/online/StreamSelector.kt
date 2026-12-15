@@ -44,8 +44,9 @@ object StreamSelector {
      * @param dataSaver pick the smallest stream of the most efficient lossy codec instead
      *                  (Settings → Audio quality → Data saver).
      */
-    fun choose(candidates: List<AudioCandidate>, dataSaver: Boolean = false): AudioCandidate? {
-        val usable = candidates.filter { it.progressive && it.url.isNotBlank() }
+    fun choose(candidates: List<AudioCandidate>, dataSaver: Boolean = false,
+               excludedFamilies: Set<Family> = emptySet()): AudioCandidate? {
+        val usable = candidates.filter { it.progressive && it.url.isNotBlank() && family(it.codec) !in excludedFamilies }
         val pool = usable.filter { it.originalTrack }.ifEmpty { usable }
         if (dataSaver) {
             val lossy = pool.filter { family(it.codec) != Family.LOSSLESS }.ifEmpty { pool }

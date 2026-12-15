@@ -212,7 +212,15 @@ class ExoPlayer private constructor(private val context:Context,private val reso
         }
     }
     private fun fail(cause:Throwable) {
-        clearOutput();error=PlaybackException(cause.message ?: "Native playback failed",cause,PlaybackException.ERROR_CODE_DECODING_FAILED)
+        val saved=currentPosition
+        val code=when(cause){
+            is java.net.SocketTimeoutException -> PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+            is java.net.ConnectException, is java.net.UnknownHostException -> PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+            is HttpDataSource.InvalidResponseCodeException -> PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+            is java.io.IOException -> PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+            else -> PlaybackException.ERROR_CODE_DECODING_FAILED
+        }
+        clearOutput();pendingPosition=saved;error=PlaybackException(cause.message ?: "Native playback failed",cause,code)
         setState(STATE_IDLE);val failure=error!!
         listeners.toList().forEach{it.onPlayerError(failure)}
         emit(Player.EVENT_PLAYER_ERROR)
