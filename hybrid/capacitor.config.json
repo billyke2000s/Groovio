@@ -1,0 +1,6 @@
+{
+  "appId": "com.groovio.preview",
+  "appName": "Groovio",
+  "webDir": "dist",
+  "backgroundColor": "#0f1115"
+}

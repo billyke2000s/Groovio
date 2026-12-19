@@ -1,0 +1,30 @@
+{
+  "name": "groovio",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "main": "electron.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --base=./",
+    "desktop": "npm run build && electron .",
+    "test": "node --test",
+    "mobile": "npm run build && cap sync"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.4.0",
+    "@capacitor/core": "^7.4.0",
+    "@capacitor/ios": "^7.4.0",
+    "idb": "^8.0.3",
+    "lucide-react": "^0.525.0",
+    "music-metadata": "^11.5.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.4.0",
+    "electron": "^39.0.0",
+    "prettier": "^3.10.3",
+    "vite": "^7.1.0"
+  }
+}
