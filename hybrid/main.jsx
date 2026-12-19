@@ -1,3 +1,4 @@
+import Room from "./Room";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -15,13 +16,11 @@ import {
   Repeat1,
   ListMusic,
   ChevronDown,
-  Music2,
   Plus,
   ChartNoAxesColumn,
   Mic2,
   Disc3,
   Radio,
-  Check,
   Car,
 } from "lucide-react";
 import { openDB } from "idb";
@@ -29,9 +28,11 @@ import { parseBlob } from "music-metadata";
 import { Deck } from "./audio";
 import { lyrics, mix, stats } from "./music";
 import "./style.css";
-const db = openDB("groovio", 1, {
+const db = openDB("groovio", 2, {
   upgrade(d) {
-    d.createObjectStore("tracks", { keyPath: "id" });
+    d.createObjectStore("appearance");
+    if (!d.objectStoreNames.contains("tracks"))
+      d.createObjectStore("tracks", { keyPath: "id" });
   },
 });
 const clock = (s) =>
@@ -46,7 +47,13 @@ function stored(k, initial) {
   const [v, set] = useState(
     () => JSON.parse(localStorage.getItem(k)) ?? initial,
   );
-  useEffect(() => save(k, v), [v]);
+  useEffect(() => {
+    try {
+      save(k, v);
+    } catch {
+      alert("Storage full. Recent changes may not persist.");
+    }
+  }, [v]);
   return [v, set];
 }
 function Cover({ t }) {
@@ -171,6 +178,54 @@ function App() {
   const ids = tracks.map((t) => t.id),
     recent = [...new Set(events.map((x) => x.id).reverse())];
   const playMix = () => deck.start(mix(tracks, events, likes));
+  const [wall, wallpaper] = useState("");
+  useEffect(() => {
+    db.then((d) => d.get("appearance", "background"))
+      .then((f) => {
+        if (f) wallpaper(URL.createObjectURL(f));
+      })
+      .catch(() => tell("Background unavailable"));
+  }, []);
+  useEffect(
+    () => () => {
+      if (wall) URL.revokeObjectURL(wall);
+    },
+    [wall],
+  );
+  async function background(f) {
+    try {
+      const d = await db;
+      if (f) {
+        await d.put("appearance", f, "background");
+        wallpaper(URL.createObjectURL(f));
+      } else {
+        await d.delete("appearance", "background");
+        wallpaper("");
+      }
+    } catch {
+      tell("Cannot save background");
+    }
+  }
+  async function findLyrics() {
+    const id = now.id;
+    try {
+      const params = new URLSearchParams({
+        track_name: now.title,
+        artist_name: now.artist,
+        duration: String(Math.round(s.d)),
+      });
+      const response = await fetch("https://lrclib.net/api/get?" + params, {
+        signal: AbortSignal.timeout(9000),
+      });
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (!data.syncedLyrics || Math.abs(data.duration - s.d) > 4)
+        throw Error();
+      write((old) => ({ ...old, [id]: data.syncedLyrics }));
+    } catch {
+      tell("No matching timed lyrics available. Open an LRC file instead.");
+    }
+  }
   const lines = useMemo(() => lyrics(texts[s.id] || ""), [texts, s.id]);
   const active = lines.findLastIndex((l) => l.at <= s.time);
   useEffect(
@@ -238,6 +293,7 @@ function App() {
   ];
   return (
     <div className="app" style={{ "--accent": prefs.color }}>
+      {wall && <img className="wall" src={wall} alt="" />}
       <nav>
         <strong>
           <Disc3 /> Groovio
@@ -370,6 +426,19 @@ function App() {
         {page === "Settings" && (
           <div className="settings">
             <label>
+              Wallpaper
+              <input
+                type="file"
+                accept="image/gif,image/png,image/jpeg,image/webp"
+                onChange={(e) => {
+                  if (e.target.files[0]) background(e.target.files[0]);
+                }}
+              />
+            </label>
+            {wall && (
+              <button onClick={() => background(null)}>Remove wallpaper</button>
+            )}
+            <label>
               Accent colour
               <input
                 type="color"
@@ -448,6 +517,12 @@ function App() {
             </button>
           </div>
         )}
+        <Room
+          deck={deck}
+          likes={likes}
+          like={like}
+          visible={page === "Settings"}
+        />
       </main>
       {now && (
         <>
@@ -485,6 +560,9 @@ function App() {
                   rows(deck.queue)
                 ) : full === "Lyrics" ? (
                   <>
+                    <button onClick={findLyrics}>
+                      Find timed lyrics on LRCLIB
+                    </button>
                     <label className="pill">
                       Open timed LRC
                       <input
@@ -493,7 +571,14 @@ function App() {
                         accept=".lrc,.txt"
                         onChange={async (e) => {
                           const f = e.target.files[0];
-                          if (f) write({ ...texts, [now.id]: await f.text() });
+                          if (f) {
+                            if (f.size > 250000)
+                              return tell("Lyrics file too large");
+                            const raw = await f.text();
+                            if (!lyrics(raw).length)
+                              return tell("No timed lines found");
+                            write((old) => ({ ...old, [now.id]: raw }));
+                          }
                         }}
                       />
                     </label>

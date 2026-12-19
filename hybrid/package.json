@@ -19,7 +19,8 @@
     "lucide-react": "^0.525.0",
     "music-metadata": "^11.5.0",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.4.0",

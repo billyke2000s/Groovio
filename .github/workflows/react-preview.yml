@@ -50,3 +50,15 @@ jobs:
           name: Groovio-${{ matrix.os }}
           path: hybrid/out/
           if-no-files-found: error
+  ios:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: hybrid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts && npm run build && npx cap add ios
+      - run: xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

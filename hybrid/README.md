@@ -7,3 +7,9 @@ Use Node 22. Run `npm ci`, then `npm run dev` for browser development, `npm run 
 Import two audio files. Play the first and check the second begins before it ends. The fade is limited to a third of the outgoing song. Open Lyrics and attach a matching LRC file. Only enhanced timestamps enable word highlighting. DJ orders library tracks using likes, recency and artist spacing. Wrapped shows annual play counts using the local calendar. The browser test used two four-second WAVs. Native output, background behaviour and Bluetooth need device checks.
 
 Pending work includes native media services, online discovery and downloads, migration from existing libraries, social features and sync, Cast, Discord, widgets, beat detection and full screen parity. Do not publish as a replacement for the stable app.
+
+## Optional private rooms
+
+Run `node rooms.js` on your own machine. It binds to loopback port 8777. For other devices put a trusted TLS WebSocket reverse proxy in front, with rate and connection limits. No public service is provisioned. In Settings enter the same wss:// address and private invite on both devices. Use ws://127.0.0.1:8777 for local development. Treat invites as secrets. The first member controls the room and the next member takes over if they leave. Anyone with the invite can join. The relay sees chat, names, playback metadata and explicitly shared favourites. Rooms live in memory. Membership is not authenticated. Use only with trusted people. Match by title and artist, so versions may differ. Playback follows periodic position updates and is not sample-accurate. No audio is sent.
+
+Selecting Find timed lyrics sends the current title, artist and duration to LRCLIB. Manual LRC import stays local. Artwork and optional wallpaper files stay on the device. The iOS CI job targets an unsigned simulator build only.
