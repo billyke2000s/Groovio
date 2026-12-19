@@ -40,12 +40,10 @@ if (android) {
       `
 android {
  kotlinOptions { jvmTarget = "21" }
- compileOptions { coreLibraryDesugaringEnabled true }
  packaging { resources.excludes += ['META-INF/DEPENDENCIES','META-INF/LICENSE*','META-INF/NOTICE*'] }
 }
 repositories { maven { url='https://jitpack.io'; content { includeGroup 'com.github.TeamNewPipe'; includeGroup 'com.github.teamnewpipe' } } }
 dependencies {
- coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.3'
  implementation 'com.github.teamnewpipe:NewPipeExtractor:v0.27.1'
  implementation 'com.github.TeamNewPipe:nanojson:e9d656ddb49a412a5a0a5d5ef20ca7ef09549996'
  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
