@@ -6,7 +6,11 @@ Use Node 22. Run `npm ci`, then `npm run dev` for browser development, `npm run 
 
 Import two audio files. Play the first and check the second begins before it ends. The fade is limited to a third of the outgoing song. Open Lyrics and attach a matching LRC file. Only enhanced timestamps enable word highlighting. DJ orders library tracks using likes, recency and artist spacing. Wrapped shows annual play counts using the local calendar. The browser test used two four-second WAVs. Native output, background behaviour and Bluetooth need device checks.
 
-Pending work includes native media services, online discovery and downloads, migration from existing libraries, social features and sync, Cast, Discord, widgets, beat detection and full screen parity. Do not publish as a replacement for the stable app.
+The React client uses the existing Kotlin catalogue sources for Android and desktop. From hybrid/ run node prepare.cjs android after cap add android, before compiling. For desktop run node prepare.cjs desktop, then bash ../gradlew -p engine installDist with Java 17 and copy engine/build/install/catalogue into hybrid/catalogue. For packaged desktop builds see the workflow for runtime and resource layout. The engine is local to the device, with a random loopback address path per session. The browser and iOS targets currently use local files only.
+
+Settings can merge a version 1 Groovio JSON export. Online IDs, likes, ordered playlists and plays are restored. Files and content URIs require reimport. Export covers online music metadata only. Downloads are foreground transfers stored inside this client. The preview uses a separate ID and CI debug signing. Back up before switching builds. Never uninstall your primary app to test this client.
+
+Pending work includes native background media services, account sign-in, full sync, Cast, Discord, widgets, landscape video, automatic updates and full screen parity. Do not publish as a replacement for the stable app.
 
 ## Optional private rooms
 

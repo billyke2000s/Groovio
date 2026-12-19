@@ -52,6 +52,7 @@ jobs:
           bash ../gradlew -p engine installDist
           cp -r engine/build/install/catalogue catalogue
           jlink --add-modules java.base,java.logging,java.naming,java.net.http,java.xml,java.management,java.sql,java.desktop,jdk.crypto.ec,jdk.unsupported,jdk.charsets --strip-debug --no-header-files --no-man-pages --output runtime
+      - run: node check-engine.cjs
       - run: npm ci
       - run: npm run build
       - run: npx --yes @electron/packager@18 . Groovio --out=out --overwrite --asar --extra-resource=runtime --extra-resource=catalogue --ignore="^/(runtime|catalogue|engine)(/|$)"

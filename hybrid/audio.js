@@ -1,4 +1,4 @@
-import { stream } from "./catalogue";
+import { request, stream } from "./catalogue";
 import { fade } from "./music.js";
 export class Deck {
   constructor(update, record, problem) {
@@ -81,6 +81,26 @@ export class Deck {
       n.audio.removeAttribute("src");
       n.audio.load();
     }
+    n.audio.onloadedmetadata = () => {
+      if (t.spoken) {
+        const at = Number(localStorage.getItem("resume:" + t.id));
+        if (at > 5 && at < n.audio.duration - 10) n.audio.currentTime = at;
+      }
+      if (!t.file && !t.spoken && t.id.startsWith("yt:") && this.base)
+        request("format", t.id.slice(3))
+          .then(({ codec, bitrate }) => {
+            if (n.track === t)
+              n.info = [
+                codec,
+                bitrate > 0 &&
+                  Math.round(bitrate > 1500 ? bitrate / 1000 : bitrate) + "K",
+              ]
+                .filter(Boolean)
+                .join(" · ");
+          })
+          .catch(() => {});
+    };
+    n.info = "";
     n.audio.playbackRate = this.p.speed;
     n.track = t;
     n.g.gain.value = 0;
@@ -142,6 +162,19 @@ export class Deck {
     if (!n.track) return;
     const time = a.currentTime,
       d = a.duration || 0;
+    if (
+      n.track.spoken &&
+      d &&
+      (a.ended || Math.floor(time / 5) !== this.lastSaved)
+    ) {
+      this.lastSaved = Math.floor(time / 5);
+      try {
+        localStorage.setItem(
+          "resume:" + n.track.id,
+          String(a.ended ? 0 : time),
+        );
+      } catch {}
+    }
     if (this.until && Date.now() >= this.until) {
       this.until = 0;
       this.nodes.forEach((x) => x.audio.pause());
@@ -178,6 +211,6 @@ export class Deck {
         this.announce();
       }
     }
-    this.update({ id: n.track.id, time, d, playing: !a.paused });
+    this.update({ info: n.info, id: n.track.id, time, d, playing: !a.paused });
   }
 }

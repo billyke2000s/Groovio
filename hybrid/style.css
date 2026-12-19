@@ -357,3 +357,54 @@ footer button:nth-child(3) svg,
   font-size: 14px;
   text-transform: capitalize;
 }
+main > header {
+  gap: 4px;
+}
+main > header h1 {
+  flex: 1;
+  font-size: clamp(19px, 5.5vw, 26px);
+  margin-left: 5px;
+}
+main > header button {
+  padding: 9px;
+}
+.filters {
+  gap: 6px;
+}
+.filters button {
+  padding: 9px 11px;
+  border-radius: 30px;
+  font-size: 13px;
+}
+.filters .selected {
+  background: var(--accent);
+  color: #1a0e08;
+}
+.shortcut {
+  height: 50px;
+  width: 50px;
+  padding: 12px;
+  background: #3a2a24;
+  color: var(--accent);
+}
+.shelf {
+  display: flex;
+  gap: 15px;
+  overflow: auto;
+  scroll-snap-type: x proximity;
+}
+.shelf button {
+  display: block;
+  text-align: left;
+  flex: 0 0 clamp(126px, 36vw, 172px);
+  min-width: 0;
+  padding: 0 0 6px;
+  scroll-snap-align: start;
+}
+.shelf .cover {
+  width: 100%;
+  margin-bottom: 9px;
+}
+.shelf b {
+  font-size: 14px;
+}

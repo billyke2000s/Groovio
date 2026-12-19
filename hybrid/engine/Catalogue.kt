@@ -59,6 +59,8 @@ class Catalogue : NanoHTTPD("127.0.0.1",0) {
             val command=s.uri.removePrefix(prefix)
             fun songs(items:List<OnlineTrack>)=json(JSONArray(items.map(::track)))
             when(command){
+                "health"->json(JSONObject().put("ready",true))
+                "format"->{require(q.matches(Regex("[a-zA-Z0-9_-]{11}")));val audio=api.resolve(q);json(JSONObject().put("codec",audio.codec).put("bitrate",audio.bitrate))}
                 "songs"->when{
                     SpotifyLinks.findLink(q)!=null->links(spotify.load(SpotifyLinks.findLink(q)!!))
                     YouTubeLinks.playlistId(q)!=null->songs(api.albumTracks(api.playlistById(YouTubeLinks.playlistId(q)!!)))

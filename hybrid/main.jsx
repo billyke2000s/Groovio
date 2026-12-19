@@ -1,6 +1,6 @@
 import { endpoint, available, request, download } from "./catalogue";
 import { backup, restore } from "./library";
-import { Download, MoreHorizontal, Check } from "lucide-react";
+import { FolderOpen, MoreHorizontal } from "lucide-react";
 import Room from "./Room";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -159,7 +159,7 @@ function App() {
     results([]);
     collections([]);
     label(title);
-    search(term);
+    search(["related", "collection", "chart"].includes(action) ? "" : term);
     try {
       const response = await request(action, term);
       if (task.current !== token) return;
@@ -461,12 +461,14 @@ function App() {
       act={() => deck.toggle()}
     />
   );
+  const [filter, filterBy] = useState("All"),
+    [spokenQuery, setSpokenQuery] = useState("");
+  const homeIds = ids.filter((id) => filter === "All" || !track(id).spoken);
   const nav = [
     ["Home", Home],
     ["Search", Search],
     ["Your Library", Library],
-    ["Stats", ChartNoAxesColumn],
-    ["Settings", Settings],
+    ["Create", Plus],
   ];
   return (
     <div className="app" style={{ "--accent": prefs.color }}>
@@ -482,7 +484,10 @@ function App() {
             onClick={() => {
               task.current++;
               working(false);
-              go(n);
+              if (n === "Create") {
+                saveList([]);
+                go("Your Library");
+              } else go(n);
               choose("");
             }}
           >
@@ -493,11 +498,44 @@ function App() {
       </nav>
       <main>
         <header>
-          <h1>{page}</h1>
-          <button className="pill" onClick={() => input.current.click()}>
-            <Plus size={18} />
-            Import music
-          </button>
+          {page === "Home" ? (
+            <>
+              <Disc3 className="on" size={30} />
+              <h1>
+                Good{" "}
+                {new Date().getHours() < 12
+                  ? "morning"
+                  : new Date().getHours() < 18
+                    ? "afternoon"
+                    : "evening"}
+              </h1>
+              <Btn
+                Icon={FolderOpen}
+                act={() => {
+                  choose("↓");
+                  go("Your Library");
+                }}
+                name="Your music and downloads"
+              />
+              <Btn Icon={Settings} act={() => go("Settings")} name="Settings" />
+            </>
+          ) : (
+            <>
+              <h1>{page}</h1>
+              {page === "Your Library" && (
+                <button className="pill" onClick={() => input.current.click()}>
+                  <Plus size={18} />
+                  Import music
+                </button>
+              )}
+              {page === "Settings" && (
+                <button onClick={() => go("Stats")}>
+                  <ChartNoAxesColumn />
+                  Stats
+                </button>
+              )}
+            </>
+          )}
           <input
             ref={input}
             hidden
@@ -512,95 +550,169 @@ function App() {
         </header>
         {page === "Home" && (
           <>
-            <div className="chips">
-              {!offline && available && (
-                <>
-                  <button onClick={() => discover("chart", "", "UK top songs")}>
-                    UK top songs
-                  </button>
-                  <button
-                    onClick={() => discover("spoken", "podcast", "Podcasts")}
-                  >
-                    Podcasts
-                  </button>
-                  <button
-                    onClick={() =>
-                      discover("spoken", "audiobook", "Audiobooks")
-                    }
-                  >
-                    Audiobooks
-                  </button>
-                </>
-              )}
-              <button
-                onClick={() => {
-                  go("Your Library");
-                  choose("↓");
-                }}
-              >
-                Downloads
-              </button>
-            </div>
-            {!ids.length ? (
-              <section>
-                <Disc3 size={80} />
-                <h2>Find any song</h2>
-                <p>Search songs and artists, or paste a Spotify link.</p>
+            <div className="chips filters">
+              {["All", "Music", "Podcasts", "Audiobooks"].map((k) => (
                 <button
-                  className="pill"
-                  style={{ margin: "auto" }}
-                  onClick={() => go("Search")}
+                  key={k}
+                  className={filter === k ? "selected" : ""}
+                  onClick={() => filterBy(k)}
                 >
-                  Search
+                  {k}
                 </button>
-              </section>
+              ))}
+            </div>
+            <div className="tiles">
+              {[
+                ["↓", "Your music"],
+                ...(likes.length ? [["♥", "Liked songs"]] : []),
+                ...Object.keys(lists).map((k) => [k, k]),
+              ]
+                .slice(0, 6)
+                .map(([key, title]) => (
+                  <button
+                    key={key}
+                    onClick={() => {
+                      choose(key);
+                      go("Your Library");
+                    }}
+                  >
+                    {key === "↓" ? (
+                      <FolderOpen className="shortcut" />
+                    ) : key === "♥" ? (
+                      <Heart className="shortcut" />
+                    ) : (
+                      <Cover t={track(lists[key][0])} />
+                    )}
+                    <b>{title}</b>
+                  </button>
+                ))}
+            </div>
+            {filter === "Podcasts" || filter === "Audiobooks" ? (
+              <>
+                <h2>{filter}</h2>
+                {available && !offline && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      category("spoken");
+                      discover("spoken", filter + " " + spokenQuery, filter);
+                    }}
+                  >
+                    <input
+                      placeholder={"Search " + filter.toLowerCase()}
+                      value={spokenQuery}
+                      onChange={(e) => setSpokenQuery(e.target.value)}
+                    />
+                    <button className="pill">
+                      Explore {filter.toLowerCase()}
+                    </button>
+                  </form>
+                )}
+                {rows(ids.filter((id) => track(id).spoken))}
+              </>
             ) : (
               <>
-                <h2>Jump back in</h2>
-                <div className="tiles">
-                  {[...new Set([...recent, ...ids])].slice(0, 6).map((id) => (
+                {available && !offline && (
+                  <button
+                    className="daily"
+                    onClick={() => discover("chart", "", "UK top songs")}
+                  >
+                    <ChartNoAxesColumn className="on" /> UK top songs
+                  </button>
+                )}
+                {!homeIds.length ? (
+                  <section>
+                    <Disc3 size={80} />
+                    <h2>Find any song</h2>
+                    <p>Search songs and artists, or paste a Spotify link.</p>
                     <button
-                      key={id}
-                      onClick={() => deck.start(ids, ids.indexOf(id))}
+                      className="pill"
+                      style={{ margin: "auto" }}
+                      onClick={() => go("Search")}
                     >
-                      <Cover t={track(id)} />
-                      <b>{track(id)?.title}</b>
+                      Search
                     </button>
-                  ))}
-                </div>
-                <h2>Made for you</h2>
-                <button className="mix" onClick={playMix}>
-                  <Radio /> Your DJ <Play />
-                </button>
-                {available &&
-                  !offline &&
-                  recent
-                    .filter((id) => id.startsWith("yt:"))
-                    .slice(0, 3)
-                    .map((id, i) => (
-                      <button
-                        className="daily"
-                        key={id}
-                        onClick={() =>
-                          discover(
-                            "related",
-                            id.slice(3),
-                            "Daily Mix " + (i + 1),
-                          )
-                        }
-                      >
-                        <Cover t={track(id)} />
-                        Daily Mix {i + 1} · {track(id).artist}
-                      </button>
-                    ))}
-                {recent.length > 0 && (
+                  </section>
+                ) : (
                   <>
-                    <h2>Last Groove</h2>
-                    {rows(recent.slice(0, 5))}
+                    <h2>Jump back in</h2>
+                    <div className="shelf">
+                      {[...new Set([...recent, ...homeIds])]
+                        .filter((id) => homeIds.includes(id))
+                        .slice(0, 6)
+                        .map((id) => (
+                          <button
+                            key={id}
+                            onClick={() => deck.start(ids, ids.indexOf(id))}
+                          >
+                            <Cover t={track(id)} />
+                            <b>{track(id)?.title}</b>
+                          </button>
+                        ))}
+                    </div>
+                    {likes.some(accessible) && (
+                      <>
+                        <h2>Made from your favourites</h2>
+                        <div className="shelf">
+                          {likes
+                            .filter(accessible)
+                            .slice(0, 10)
+                            .map((id) => (
+                              <button
+                                key={id}
+                                onClick={() =>
+                                  available && !offline && id.startsWith("yt:")
+                                    ? discover(
+                                        "related",
+                                        id.slice(3),
+                                        "More like " + track(id).title,
+                                      )
+                                    : deck.start([id])
+                                }
+                              >
+                                <Cover t={track(id)} />
+                                <b>{track(id).title}</b>
+                                <small>{track(id).artist}</small>
+                              </button>
+                            ))}
+                        </div>
+                      </>
+                    )}
+                    <h2>Made for you</h2>
+                    <button className="mix" onClick={playMix}>
+                      <Radio /> Your DJ <Play />
+                    </button>
+                    {available &&
+                      !offline &&
+                      recent
+                        .filter((id) => id.startsWith("yt:"))
+                        .slice(0, 3)
+                        .map((id, i) => (
+                          <button
+                            className="daily"
+                            key={id}
+                            onClick={() =>
+                              discover(
+                                "related",
+                                id.slice(3),
+                                "Daily Mix " + (i + 1),
+                              )
+                            }
+                          >
+                            <Cover t={track(id)} />
+                            Daily Mix {i + 1} · {track(id).artist}
+                          </button>
+                        ))}
+                    {recent.length > 0 && (
+                      <>
+                        <h2>Last Groove</h2>
+                        {rows(recent.slice(0, 5))}
+                      </>
+                    )}
+                    <h2>Your music</h2>
+                    {rows(local)}
                   </>
                 )}
-                <h2>Your music</h2>
-                {rows(local)}
               </>
             )}
           </>
@@ -801,6 +913,9 @@ function App() {
         )}
         {page === "Settings" && (
           <div className="settings">
+            <button onClick={() => input.current.click()}>
+              Import local music
+            </button>
             <label>
               Offline only
               <input
@@ -829,7 +944,20 @@ function App() {
                   new Blob(
                     [
                       JSON.stringify(
-                        backup(ids.map(track), likes, lists, events),
+                        backup(
+                          tracks.filter(
+                            (t) =>
+                              likes.includes(t.id) ||
+                              Object.values(lists).some((l) =>
+                                l.includes(t.id),
+                              ) ||
+                              events.some((e) => e.id === t.id) ||
+                              t.file,
+                          ),
+                          likes,
+                          lists,
+                          events,
+                        ),
                       ),
                     ],
                     { type: "application/json" },
@@ -1029,7 +1157,9 @@ function App() {
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <b>
                     {now.title}{" "}
-                    <small style={{ display: "inline" }}>{now.info}</small>
+                    <small style={{ display: "inline" }}>
+                      {now.info || s.info}
+                    </small>
                   </b>
                   <small>{now.artist}</small>
                 </div>
