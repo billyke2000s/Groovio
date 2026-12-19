@@ -21,7 +21,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - run: npm ci --ignore-scripts && npm test && npm run build && npx cap add android
+      - run: npm ci --ignore-scripts && npm test && npm run build && npx cap add android && node prepare.cjs android
       - run: cd android && bash gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
@@ -42,9 +42,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: node prepare.cjs desktop
+      - shell: bash
+        run: |
+          bash ../gradlew -p engine installDist
+          cp -r engine/build/install/catalogue catalogue
+          jlink --add-modules java.base,java.logging,java.naming,java.net.http,java.xml,java.management,java.sql,java.desktop,jdk.crypto.ec,jdk.unsupported,jdk.charsets --strip-debug --no-header-files --no-man-pages --output runtime
       - run: npm ci
       - run: npm run build
-      - run: npx --yes @electron/packager@18 . Groovio --out=out --overwrite --asar
+      - run: npx --yes @electron/packager@18 . Groovio --out=out --overwrite --asar --extra-resource=runtime --extra-resource=catalogue --ignore="^/(runtime|catalogue|engine)(/|$)"
       - uses: actions/upload-artifact@v4
         with:
           name: Groovio-${{ matrix.os }}
@@ -62,3 +72,4 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts && npm run build && npx cap add ios
       - run: xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+
