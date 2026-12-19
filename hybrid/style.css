@@ -327,3 +327,33 @@ footer button:nth-child(3) svg,
   object-fit: cover;
   opacity: 0.28;
 }
+.shade {
+  position: fixed;
+  inset: 0;
+  background: #0009;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  z-index: 15;
+}
+.actions {
+  padding: 24px 22px max(24px, env(safe-area-inset-bottom));
+  width: min(100%, 520px);
+  max-height: 78vh;
+  overflow: auto;
+  background: #1a1d23;
+  border-radius: 20px 20px 0 0;
+}
+.actions button,
+.daily {
+  width: 100%;
+  text-align: left;
+}
+.chips {
+  margin: 12px 0;
+  gap: 8px;
+}
+.chips button {
+  font-size: 14px;
+  text-transform: capitalize;
+}

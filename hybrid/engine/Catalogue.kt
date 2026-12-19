@@ -77,7 +77,7 @@ class Catalogue : NanoHTTPD("127.0.0.1",0) {
                 "speech"->audio(q,s,true)
                 else->error("Unknown")
             }
-        }catch(e:Exception){newFixedLengthResponse(Response.Status.BAD_GATEWAY,"text/plain","Request failed")}
+        }catch(e:Exception){newFixedLengthResponse(Response.Status.INTERNAL_ERROR,"text/plain","Request failed")}
         response.addHeader("Access-Control-Allow-Origin","*")
         response.addHeader("Access-Control-Expose-Headers","Content-Range")
         response.addHeader("Cache-Control","no-store")

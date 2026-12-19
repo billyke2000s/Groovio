@@ -1,3 +1,6 @@
+import { endpoint, available, request, download } from "./catalogue";
+import { backup, restore } from "./library";
+import { Download, MoreHorizontal, Check } from "lucide-react";
 import Room from "./Room";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -37,11 +40,14 @@ const db = openDB("groovio", 2, {
 });
 const clock = (s) =>
   Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
-const hydrate = (t) => ({
-  ...t,
-  url: URL.createObjectURL(t.file),
-  cover: t.art && URL.createObjectURL(t.art),
-});
+const hydrate = (t) =>
+  !t.file
+    ? t
+    : {
+        ...t,
+        url: URL.createObjectURL(t.file),
+        cover: t.art ? URL.createObjectURL(t.art) : t.cover,
+      };
 const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 function stored(k, initial) {
   const [v, set] = useState(
@@ -108,6 +114,173 @@ function App() {
       ),
     [],
   );
+  const [kind, category] = useState("songs"),
+    [result, results] = useState([]),
+    [albums, collections] = useState([]),
+    [heading, label] = useState(""),
+    [busy, working] = useState(false),
+    [job, progress] = useState(null);
+  const task = useRef(0),
+    transfer = useRef(),
+    [network, online] = useState(navigator.onLine);
+  const offline = prefs.offline || !network;
+  const [engine, connect] = useState("");
+  useEffect(() => {
+    const refresh = () => online(navigator.onLine);
+    window.addEventListener("online", refresh);
+    window.addEventListener("offline", refresh);
+    if (available)
+      endpoint()
+        .then(connect)
+        .catch(() => tell("Catalogue could not start"));
+    return () => {
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("offline", refresh);
+    };
+  }, []);
+  deck.base = offline ? "" : engine;
+  async function remember(items) {
+    const d = await db;
+    const tx = d.transaction("tracks", "readwrite");
+    for (const t of items)
+      if (!(await tx.store.getKey(t.id))) await tx.store.put(t);
+    await tx.done;
+    setTracks((prev) => [
+      ...new Map([...items, ...prev].map((t) => [t.id, t])).values(),
+    ]);
+  }
+  async function discover(action, term, title = term) {
+    if (offline) return tell("Online discovery is off");
+    if (!available)
+      return tell("Online discovery needs the Android or desktop build.");
+    const token = ++task.current;
+    go("Search");
+    working(true);
+    results([]);
+    collections([]);
+    label(title);
+    search(term);
+    try {
+      const response = await request(action, term);
+      if (task.current !== token) return;
+      const items = response.songs ?? response;
+      collections(response.albums ?? items.filter((t) => t.url));
+      const songs = items
+        .filter((t) => t.id)
+        .map((t) => ({ ...t, spoken: action === "spoken" }));
+      if (songs.length) {
+        await remember(songs);
+        if (task.current === token) results(songs.map((t) => t.id));
+      }
+      const pending = items.filter((t) => t.match);
+      let matched = 0;
+      for (const [i, item] of pending.entries()) {
+        if (task.current !== token) return;
+        label(title + " · Matching " + (i + 1) + " / " + pending.length);
+        const found = await request("match", JSON.stringify(item)).catch(
+          () => [],
+        );
+        if (task.current !== token) return;
+        if (found.length) {
+          await remember(found);
+          results((old) => [...old, found[0].id]);
+          matched++;
+        }
+      }
+      if (pending.length && task.current === token)
+        label(title + " · " + matched + " of " + pending.length + " matched");
+    } catch (e) {
+      if (token === task.current) tell(e.message);
+    } finally {
+      if (token === task.current) working(false);
+    }
+  }
+  async function getFiles(order) {
+    if (transfer.current || offline)
+      return tell("Check connection or wait for the current download.");
+    const controller = new AbortController();
+    transfer.current = controller;
+    let failed = 0;
+    try {
+      for (const id of new Set(order)) {
+        const t = track(id);
+        if (!t || t.file || controller.signal.aborted) continue;
+        try {
+          progress(t.title + " · 0%");
+          const file = await download(t, controller.signal, (n) =>
+            progress(t.title + " · " + n + "%"),
+          );
+          const { format: f } = await parseBlob(file);
+          if (!f.codec && !f.container) throw Error("Invalid audio");
+          const item = {
+            ...t,
+            file,
+            info: [
+              f.codec,
+              f.bitrate && Math.round(f.bitrate / 1000) + "K",
+              f.sampleRate && f.sampleRate / 1000 + "kHz",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          };
+          await (await db).put("tracks", item);
+          const h = hydrate(item);
+          setTracks((all) => all.map((x) => (x.id === id ? h : x)));
+        } catch {
+          failed++;
+        }
+      }
+      tell(
+        controller.signal.aborted
+          ? "Cancelled"
+          : failed
+            ? failed + " downloads failed"
+            : "Saved to Your music",
+      );
+    } finally {
+      transfer.current = null;
+      progress(null);
+    }
+  }
+  async function restoreFile(file) {
+    try {
+      if (!file || file.size > 8388608)
+        throw Error("Choose a Groovio backup under 8 MB");
+      const data = restore(JSON.parse(await file.text()));
+      await remember(data.tracks);
+      like((prev) => [...new Set([...prev, ...data.likes])]);
+      edit((prev) => {
+        const merged = { ...prev };
+        for (const [name, order] of Object.entries(data.lists)) {
+          let key = name;
+          while (Object.hasOwn(merged, key)) key += " (imported)";
+          Object.defineProperty(merged, key, {
+            value: order,
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+        }
+        return merged;
+      });
+      history((prev) =>
+        [
+          ...new Map(
+            [...prev, ...data.events].map((e) => [e.id + ":" + e.at, e]),
+          ).values(),
+        ].sort((a, b) => a.at - b.at),
+      );
+      tell(
+        data.tracks.length +
+          " tracks restored. " +
+          data.missing +
+          " local files need reimporting.",
+      );
+    } catch (e) {
+      tell("Restore failed. " + e.message);
+    }
+  }
+
   deck.tracks = tracks;
   const pref = (x) => change({ ...prefs, ...x });
   useEffect(() => deck.configure(prefs), [prefs]);
@@ -175,9 +348,25 @@ function App() {
     );
   const fav = (id) =>
     like(likes.includes(id) ? likes.filter((x) => x !== id) : [...likes, id]);
-  const ids = tracks.map((t) => t.id),
-    recent = [...new Set(events.map((x) => x.id).reverse())];
-  const playMix = () => deck.start(mix(tracks, events, likes));
+  const accessible = (id) => !!track(id) && (!offline || !!track(id).file);
+  const recent = [...new Set(events.map((e) => e.id).reverse())].filter(
+    accessible,
+  );
+  const local = tracks.filter((t) => t.file).map((t) => t.id);
+  const ids = [
+    ...new Set([...local, ...likes, ...Object.values(lists).flat(), ...recent]),
+  ].filter(accessible);
+  const [menu, more] = useState(null);
+  function saveList(order) {
+    const name = prompt("Playlist name");
+    if (name?.trim())
+      edit({
+        ...lists,
+        [name]: [...(Object.hasOwn(lists, name) ? lists[name] : []), ...order],
+      });
+  }
+
+  const playMix = () => deck.start(mix(ids.map(track), events, likes));
   const [wall, wallpaper] = useState("");
   useEffect(() => {
     db.then((d) => d.get("appearance", "background"))
@@ -255,21 +444,9 @@ function App() {
             act={() => fav(id)}
           />
           <Btn
-            name="Add to playlist"
-            Icon={Plus}
-            act={() => {
-              const k = prompt("Playlist name", list);
-              if (k?.trim())
-                edit({
-                  ...lists,
-                  [k]: [
-                    ...new Set([
-                      ...(Object.hasOwn(lists, k) ? lists[k] : []),
-                      id,
-                    ]),
-                  ],
-                });
-            }}
+            name="Song actions"
+            Icon={MoreHorizontal}
+            act={() => more({ t, i, order })}
           />
         </div>
       );
@@ -303,6 +480,8 @@ function App() {
             key={n}
             className={page === n ? "on" : ""}
             onClick={() => {
+              task.current++;
+              working(false);
               go(n);
               choose("");
             }}
@@ -333,11 +512,47 @@ function App() {
         </header>
         {page === "Home" && (
           <>
-            {!tracks.length ? (
+            <div className="chips">
+              {!offline && available && (
+                <>
+                  <button onClick={() => discover("chart", "", "UK top songs")}>
+                    UK top songs
+                  </button>
+                  <button
+                    onClick={() => discover("spoken", "podcast", "Podcasts")}
+                  >
+                    Podcasts
+                  </button>
+                  <button
+                    onClick={() =>
+                      discover("spoken", "audiobook", "Audiobooks")
+                    }
+                  >
+                    Audiobooks
+                  </button>
+                </>
+              )}
+              <button
+                onClick={() => {
+                  go("Your Library");
+                  choose("↓");
+                }}
+              >
+                Downloads
+              </button>
+            </div>
+            {!ids.length ? (
               <section>
                 <Disc3 size={80} />
-                <h2>Your music</h2>
-                <p>Import songs from your device to start listening offline.</p>
+                <h2>Find any song</h2>
+                <p>Search songs and artists, or paste a Spotify link.</p>
+                <button
+                  className="pill"
+                  style={{ margin: "auto" }}
+                  onClick={() => go("Search")}
+                >
+                  Search
+                </button>
               </section>
             ) : (
               <>
@@ -357,20 +572,135 @@ function App() {
                 <button className="mix" onClick={playMix}>
                   <Radio /> Your DJ <Play />
                 </button>
+                {available &&
+                  !offline &&
+                  recent
+                    .filter((id) => id.startsWith("yt:"))
+                    .slice(0, 3)
+                    .map((id, i) => (
+                      <button
+                        className="daily"
+                        key={id}
+                        onClick={() =>
+                          discover(
+                            "related",
+                            id.slice(3),
+                            "Daily Mix " + (i + 1),
+                          )
+                        }
+                      >
+                        <Cover t={track(id)} />
+                        Daily Mix {i + 1} · {track(id).artist}
+                      </button>
+                    ))}
+                {recent.length > 0 && (
+                  <>
+                    <h2>Last Groove</h2>
+                    {rows(recent.slice(0, 5))}
+                  </>
+                )}
                 <h2>Your music</h2>
-                {rows(ids)}
+                {rows(local)}
               </>
             )}
           </>
         )}
         {page === "Search" && (
           <>
-            <input
-              autoFocus
-              placeholder="Songs and artists"
-              value={query}
-              onChange={(e) => search(e.target.value)}
-            />
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (query.trim() && available && !offline)
+                  discover(kind, query.trim());
+              }}
+            >
+              <input
+                autoFocus
+                placeholder="Songs, artists or a link"
+                value={query}
+                onChange={(e) => {
+                  search(e.target.value);
+                  task.current++;
+                  working(false);
+                  results([]);
+                  collections([]);
+                  label("");
+                }}
+              />
+              {available && !offline && (
+                <>
+                  <div className="chips">
+                    {["songs", "artist", "albums", "playlists", "spoken"].map(
+                      (k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          className={k === kind ? "on" : ""}
+                          onClick={() => {
+                            category(k);
+                            if (query.trim()) discover(k, query.trim());
+                          }}
+                        >
+                          {k}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                  <button
+                    className="pill"
+                    type="submit"
+                    disabled={!query.trim()}
+                  >
+                    Search online
+                  </button>
+                </>
+              )}
+            </form>
+            {!offline && (
+              <>
+                <h2>{heading}</h2>
+                {busy && (
+                  <button
+                    onClick={() => {
+                      task.current++;
+                      working(false);
+                    }}
+                  >
+                    Loading… Cancel
+                  </button>
+                )}
+                {albums.map((a) => (
+                  <button
+                    className="daily"
+                    key={a.url}
+                    onClick={() => discover("collection", a.url, a.title)}
+                  >
+                    <Cover t={a} />
+                    <b>{a.title}</b>
+                  </button>
+                ))}
+                {result.length > 0 && (
+                  <>
+                    <div className="chips">
+                      <button onClick={() => deck.start(result)}>
+                        Play all
+                      </button>
+                      <button onClick={() => saveList(result)}>
+                        Save playlist
+                      </button>
+                      <button onClick={() => getFiles(result)}>
+                        Download all
+                      </button>
+                    </div>
+                    {rows(result)}
+                  </>
+                )}
+                {heading && !busy && !result.length && !albums.length && (
+                  <p>No matches</p>
+                )}
+              </>
+            )}
+            <h2>In your library</h2>
             {rows(
               ids.filter((id) =>
                 (track(id).title + " " + track(id).artist)
@@ -383,17 +713,63 @@ function App() {
         {page === "Your Library" && (
           <>
             <div className="chips">
-              {["", "♥", ...Object.keys(lists)].map((k) => (
+              {["", "♥", "↓", "⌚", ...Object.keys(lists)].map((k) => (
                 <button
                   key={k}
                   className={list === k ? "on" : ""}
                   onClick={() => choose(k)}
                 >
-                  {k === "" ? "Your music" : k === "♥" ? "Liked songs" : k}
+                  {k === ""
+                    ? "Your music"
+                    : k === "♥"
+                      ? "Liked songs"
+                      : k === "↓"
+                        ? "Downloads"
+                        : k === "⌚"
+                          ? "History"
+                          : k}
                 </button>
               ))}
             </div>
-            {rows(list === "♥" ? likes : list ? lists[list] : ids)}
+            <button onClick={() => saveList([])}>+ Create playlist</button>
+            {Object.hasOwn(lists, list) && (
+              <div className="chips">
+                <button
+                  onClick={() => deck.start(lists[list].filter(accessible))}
+                >
+                  Play all
+                </button>
+                {!offline && (
+                  <button onClick={() => getFiles(lists[list])}>
+                    Download all
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    if (confirm("Delete this playlist?")) {
+                      const next = { ...lists };
+                      delete next[list];
+                      edit(next);
+                      choose("");
+                    }
+                  }}
+                >
+                  Delete playlist
+                </button>
+              </div>
+            )}
+            {rows(
+              (list === "♥"
+                ? likes
+                : list === "↓"
+                  ? local
+                  : list === "⌚"
+                    ? recent
+                    : list
+                      ? lists[list]
+                      : ids
+              ).filter(accessible),
+            )}
           </>
         )}
         {["Stats", "Wrapped"].includes(page) && (
@@ -425,6 +801,47 @@ function App() {
         )}
         {page === "Settings" && (
           <div className="settings">
+            <label>
+              Offline only
+              <input
+                type="checkbox"
+                checked={!!prefs.offline}
+                onChange={(e) => {
+                  pref({ offline: e.target.checked });
+                  task.current++;
+                  working(false);
+                  transfer.current?.abort();
+                }}
+              />
+            </label>
+            <label>
+              Restore Groovio library
+              <input
+                type="file"
+                accept=".json"
+                onChange={(e) => restoreFile(e.target.files[0])}
+              />
+            </label>
+            <button
+              onClick={() => {
+                const a = document.createElement("a");
+                a.href = URL.createObjectURL(
+                  new Blob(
+                    [
+                      JSON.stringify(
+                        backup(ids.map(track), likes, lists, events),
+                      ),
+                    ],
+                    { type: "application/json" },
+                  ),
+                );
+                a.download = "groovio-library.json";
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+              }}
+            >
+              Back up online library
+            </button>
             <label>
               Wallpaper
               <input
@@ -668,6 +1085,119 @@ function App() {
             </article>
           )}
         </>
+      )}
+      {menu && (
+        <div className="shade" onClick={() => more(null)}>
+          <div className="actions" onClick={(e) => e.stopPropagation()}>
+            <b>{menu.t.title}</b>
+            <small>{menu.t.artist}</small>
+            <button
+              onClick={() => {
+                saveList([menu.t.id]);
+                more(null);
+              }}
+            >
+              Add to playlist
+            </button>
+            {Object.keys(lists).map((k) => (
+              <button
+                key={k}
+                onClick={() => {
+                  edit({ ...lists, [k]: [...lists[k], menu.t.id] });
+                  more(null);
+                }}
+              >
+                Add to {k}
+              </button>
+            ))}
+            {page === "Your Library" && Object.hasOwn(lists, list) && (
+              <button
+                onClick={() => {
+                  const copy = [...lists[list]];
+                  copy.splice(copy.indexOf(menu.t.id), 1);
+                  edit({ ...lists, [list]: copy });
+                  more(null);
+                }}
+              >
+                Remove from playlist
+              </button>
+            )}
+            {now && (
+              <>
+                <button
+                  onClick={() => {
+                    deck.enqueue(menu.t.id, true);
+                    more(null);
+                  }}
+                >
+                  Play next
+                </button>
+                <button
+                  onClick={() => {
+                    deck.enqueue(menu.t.id, false);
+                    more(null);
+                  }}
+                >
+                  Add to queue
+                </button>
+              </>
+            )}
+            {menu.t.id.startsWith("yt:") && !offline && available && (
+              <>
+                {!menu.t.file && (
+                  <button
+                    onClick={() => {
+                      getFiles([menu.t.id]);
+                      more(null);
+                    }}
+                  >
+                    Download
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    show("");
+                    discover("artist", menu.t.artist);
+                    more(null);
+                  }}
+                >
+                  View artist
+                </button>
+                <button
+                  onClick={() => {
+                    show("");
+                    discover(
+                      "related",
+                      menu.t.id.slice(3),
+                      "More like " + menu.t.title,
+                    );
+                    more(null);
+                  }}
+                >
+                  Start radio
+                </button>
+                <button
+                  onClick={async () => {
+                    const url = "https://youtu.be/" + menu.t.id.slice(3);
+                    try {
+                      if (navigator.share) await navigator.share({ url });
+                      else await navigator.clipboard.writeText(url);
+                    } catch {}
+                    more(null);
+                  }}
+                >
+                  Share
+                </button>
+              </>
+            )}
+            <button onClick={() => more(null)}>Close</button>
+          </div>
+        </div>
+      )}
+      {job && (
+        <button className="msg" onClick={() => transfer.current?.abort()}>
+          {job} · Cancel
+        </button>
       )}
       {msg && (
         <button className="msg" onClick={() => tell("")}>

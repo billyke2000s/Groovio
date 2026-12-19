@@ -1,3 +1,4 @@
+import { stream } from "./catalogue";
 import { fade } from "./music.js";
 export class Deck {
   constructor(update, record, problem) {
@@ -53,17 +54,42 @@ export class Deck {
           ? 0
           : -1;
   }
+  enqueue(id, next) {
+    const old = this.next;
+    this.queue = [...this.queue];
+    this.queue.splice(next ? this.index + 1 : this.queue.length, 0, id);
+    if (next || old < 0) {
+      this.blend = false;
+      this.active.g.gain.value = 1;
+      this.load(this.other, this.next);
+    }
+  }
   load(n, i) {
     const t = this.tracks.find((x) => x.id === this.queue[i]);
     if (!t) return;
     n.audio.pause();
-    n.audio.src = t.url;
+    n.audio.crossOrigin = "anonymous";
+    n.audio.onerror = () => {
+      if (n === this.active)
+        this.problem(
+          "Cannot play " + t.title + ". Retry or choose another song.",
+        );
+    };
+    if (t.url) n.audio.src = t.url;
+    else if (this.base) n.audio.src = stream(this.base, t);
+    else {
+      n.audio.removeAttribute("src");
+      n.audio.load();
+    }
     n.audio.playbackRate = this.p.speed;
     n.track = t;
     n.g.gain.value = 0;
   }
   async start(queue, index = 0) {
     if (!queue[index]) return;
+    const t = this.tracks.find((t) => t.id === queue[index]);
+    if (!t || (!t.url && !this.base))
+      return this.problem("Track unavailable offline or catalogue starting.");
     this.init();
     this.token++;
     this.queue = queue;
